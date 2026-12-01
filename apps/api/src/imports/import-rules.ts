@@ -248,6 +248,19 @@ export function validateRecords(
   return { valid, invalid };
 }
 
+/**
+ * Says that every lead of the file is for an online course (or a regular one), whatever a "Mode" column of the
+ * file says. This is for a sheet that holds only one kind: the person states it once instead of filling a column.
+ * With no choice the rows keep what the file said.
+ */
+export function withStudyMode(
+  valid: readonly ValidRow[],
+  mode: 'online' | 'regular' | undefined,
+): ValidRow[] {
+  if (!mode) return [...valid];
+  return valid.map((v) => ({ row: v.row, lead: { ...v.lead, studyMode: mode } }));
+}
+
 /** How many of the valid rows repeat a phone number already seen earlier in the same file. */
 export function repeatsInFile(valid: readonly ValidRow[]): number {
   const seen = new Set<string>();

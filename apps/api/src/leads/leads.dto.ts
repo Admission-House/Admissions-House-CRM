@@ -43,8 +43,8 @@ export const listLeadsSchema = pageQuerySchema.extend({
   queue: z.enum([...QUEUES, 'open']).optional(),
   statusId: z.uuid().optional(),
   sourceId: z.uuid().optional(),
-  /** A person, "me", or "unassigned". */
-  assignedTo: z.union([z.uuid(), z.enum(['me', 'unassigned'])]).optional(),
+  /** A person, "me", "unassigned", or "dump": the leads held by a Super Admin (taken back, waiting to be handed out). */
+  assignedTo: z.union([z.uuid(), z.enum(['me', 'unassigned', 'dump'])]).optional(),
   intent: z.enum(['hot', 'warm', 'cold']).optional(),
   studyMode: z.enum(['online', 'regular']).optional(),
   createdFrom: calendarDate.optional(),
@@ -161,6 +161,43 @@ export const transferLeadsSchema = z.object({
   allowUnavailable: z.boolean().optional(),
 });
 export class TransferLeadsDto extends createZodDto(transferLeadsSchema) {}
+
+/**
+ * Which leads to take back: the ones ticked (up to MAX_BULK_LEADS), or every lead that matches the filters of the list
+ * (any number: the server finds them, so a very large import can be taken back). Exactly one of the two.
+ */
+export const takeBackFilterSchema = listLeadsSchema.omit({
+  cursor: true,
+  limit: true,
+  sort: true,
+  orderBy: true,
+  dir: true,
+});
+export const takeBackSchema = z
+  .object({
+    leadIds: leadIds.optional(),
+    filter: takeBackFilterSchema.optional(),
+  })
+  .refine((v) => (v.leadIds === undefined) !== (v.filter === undefined), {
+    message: 'Give either the leads that were ticked or the filters of the list, not both',
+    path: ['leadIds'],
+  });
+export class TakeBackDto extends createZodDto(takeBackSchema) {}
+
+/**
+ * Handing leads out of the lead dump: each counsellor who is working now gets up to `perPerson` of the dump's open leads.
+ * `studyMode` limits it to online-course or regular leads; `userIds` to the counsellors chosen (left out: everyone who is ready).
+ */
+export const handOutSchema = z.object({
+  perPerson: z.number().int().min(1).max(500).default(100),
+  studyMode: z.enum(['online', 'regular']).optional(),
+  userIds: z
+    .array(z.uuid())
+    .max(100)
+    .transform((ids) => [...new Set(ids)])
+    .optional(),
+});
+export class HandOutDto extends createZodDto(handOutSchema) {}
 
 export const bulkStatusSchema = z.object({
   leadIds,

@@ -27,6 +27,7 @@ class LeadsDto extends createZodDto(
     groupBy: z.enum(['source', 'status', 'assignee', 'day']).default('source'),
   }),
 ) {}
+class WorkedLeadsDto extends createZodDto(z.object({ userId: z.uuid(), day: calendarDate })) {}
 class MonthDto extends createZodDto(
   z.object({ month: z.string().trim(), format: z.enum(['json', 'csv', 'xlsx']).default('json') }),
 ) {}
@@ -80,6 +81,13 @@ export class ReportsController {
     @Res({ passthrough: true }) reply: FastifyReply,
   ) {
     return this.send(auth, reply, q.format, this.reports.productivity(auth, q));
+  }
+
+  /** The leads one person worked on in one day, and what they did on each (opened from a row of Productivity or Activity). */
+  @RequirePermissions('report.read')
+  @Get('reports/worked-leads')
+  workedLeads(@CurrentAuth() auth: AuthContext, @Query() q: WorkedLeadsDto) {
+    return this.reports.workedLeads(auth, q);
   }
 
   @RequirePermissions('report.read')

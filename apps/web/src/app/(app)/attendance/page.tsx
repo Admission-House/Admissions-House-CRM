@@ -6,6 +6,7 @@ import {
   Badge,
   Button,
   Card,
+  DateInput,
   Empty,
   Field,
   Input,
@@ -358,22 +359,20 @@ function TeamLog() {
         <div className="flex flex-wrap items-center gap-3 border-b border-line p-3">
           <label className="flex items-center gap-2 text-sm text-muted">
             From
-            <Input
-              type="date"
+            <DateInput
               value={from}
               max={to}
-              onChange={(e) => e.target.value && setFrom(e.target.value)}
+              onValueChange={(v) => v && setFrom(v)}
               className="w-40"
             />
           </label>
           <label className="flex items-center gap-2 text-sm text-muted">
             To
-            <Input
-              type="date"
+            <DateInput
               value={to}
               min={from}
               max={ymd(new Date())}
-              onChange={(e) => e.target.value && setTo(e.target.value)}
+              onValueChange={(v) => v && setTo(v)}
               className="w-40"
             />
           </label>
@@ -922,22 +921,20 @@ function LocationLog() {
       <div className="flex flex-wrap items-center gap-3 border-b border-line p-3">
         <label className="flex items-center gap-2 text-sm text-muted">
           From
-          <Input
-            type="date"
+          <DateInput
             value={from}
             max={to}
-            onChange={(e) => e.target.value && setFrom(e.target.value)}
+            onValueChange={(v) => v && setFrom(v)}
             className="w-40"
           />
         </label>
         <label className="flex items-center gap-2 text-sm text-muted">
           To
-          <Input
-            type="date"
+          <DateInput
             value={to}
             min={from}
             max={ymd(new Date())}
-            onChange={(e) => e.target.value && setTo(e.target.value)}
+            onValueChange={(v) => v && setTo(v)}
             className="w-40"
           />
         </label>

@@ -8,7 +8,7 @@ import {
   NewMeetingModal,
   SessionDetailModal,
 } from '@/components/communications/session-modals';
-import { Badge, Button, Card, Empty, Input, PageHeader, Select, Spinner } from '@/components/ui';
+import { Badge, Button, Card, DateInput, Empty, PageHeader, Select, Spinner } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import {
@@ -156,18 +156,8 @@ export default function CommunicationsPage() {
             <option value="available">Recorded</option>
             <option value="failed">Recording failed</option>
           </Select>
-          <Input
-            aria-label="From date"
-            type="date"
-            value={from}
-            onChange={(e) => setFrom(e.target.value)}
-          />
-          <Input
-            aria-label="To date"
-            type="date"
-            value={to}
-            onChange={(e) => setTo(e.target.value)}
-          />
+          <DateInput aria-label="From date" value={from} onValueChange={setFrom} />
+          <DateInput aria-label="To date" value={to} onValueChange={setTo} />
         </div>
       </Card>
 

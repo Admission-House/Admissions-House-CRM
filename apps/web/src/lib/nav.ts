@@ -1,4 +1,5 @@
 import {
+  Archive,
   BarChart3,
   CalendarCheck,
   CalendarClock,
@@ -80,6 +81,8 @@ const ALL: NavItem[] = [
         count: 'fee_paid',
       },
       { label: 'All leads', href: '/leads', icon: Users, any: ['lead.read'], count: 'total' },
+      // Leads taken back from counsellors, waiting in a Super Admin's name to be handed out again.
+      { label: 'Lead dump', href: '/leads?assignedTo=dump', icon: Archive, any: ['lead.dump'] },
     ],
   },
   { label: 'Colleges', href: '/colleges', icon: GraduationCap, any: ['master.read'] },

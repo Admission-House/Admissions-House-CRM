@@ -8,8 +8,8 @@ import {
   Badge,
   Button,
   Card,
+  DateInput,
   Empty,
-  Input,
   Notice,
   PageHeader,
   Select,
@@ -220,21 +220,19 @@ function Calls() {
           </Select>
           <label className="flex w-full items-center gap-2 text-sm text-muted sm:w-auto">
             <span className="w-9 shrink-0 sm:w-auto">From</span>
-            <Input
-              type="date"
+            <DateInput
               value={from}
               max={to || undefined}
-              onChange={(e) => setFrom(e.target.value)}
+              onValueChange={setFrom}
               className="w-full sm:w-40"
             />
           </label>
           <label className="flex w-full items-center gap-2 text-sm text-muted sm:w-auto">
             <span className="w-9 shrink-0 sm:w-auto">To</span>
-            <Input
-              type="date"
+            <DateInput
               value={to}
               min={from || undefined}
-              onChange={(e) => setTo(e.target.value)}
+              onValueChange={setTo}
               className="w-full sm:w-40"
             />
           </label>

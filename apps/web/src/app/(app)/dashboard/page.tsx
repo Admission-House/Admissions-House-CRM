@@ -13,7 +13,7 @@ import {
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { ChartCard, DonutChart, colorAt } from '@/components/charts';
-import { Button, Input, Notice, Panel, Select, Spinner, cx } from '@/components/ui';
+import { Button, DateInput, Notice, Panel, Select, Spinner, cx } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
 import { firstName, greeting, ymd } from '@/lib/format';
 import { useRealtime } from '@/lib/realtime';
@@ -213,21 +213,19 @@ export default function DashboardPage() {
               <>
                 <label className="flex items-center gap-2 text-sm text-muted">
                   From
-                  <Input
-                    type="date"
+                  <DateInput
                     value={from}
                     max={to || undefined}
-                    onChange={(e) => setFrom(e.target.value)}
+                    onValueChange={setFrom}
                     className="w-36"
                   />
                 </label>
                 <label className="flex items-center gap-2 text-sm text-muted">
                   To
-                  <Input
-                    type="date"
+                  <DateInput
                     value={to}
                     min={from || undefined}
-                    onChange={(e) => setTo(e.target.value)}
+                    onValueChange={setTo}
                     className="w-36"
                   />
                 </label>

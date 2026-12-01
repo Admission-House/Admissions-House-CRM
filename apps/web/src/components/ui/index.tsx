@@ -102,6 +102,45 @@ export function Input({ className, ...rest }: InputHTMLAttributes<HTMLInputEleme
   return <input {...rest} className={cx(field, 'h-9', className)} />;
 }
 
+/**
+ * A date box for filters. The browser reports a date as soon as the day, month and year segments hold
+ * any digits, so typing the year 2026 passes through 0002, 0020 and 0202. Acting on each of those
+ * would reload the list for years that were never meant and, when the value lives in the address,
+ * put the old text back into the box while the person is still typing. So the typed text is kept
+ * here, and `onValueChange` is called only for a finished date (a four-digit year from 1900 on) or
+ * when the box is cleared.
+ */
+export function DateInput({
+  value,
+  onValueChange,
+  className,
+  ...rest
+}: Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'value' | 'onChange'> & {
+  value: string;
+  onValueChange: (v: string) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  // Follow the outside value when it changes (Reset, or a link that carries a date).
+  const [seen, setSeen] = useState(value);
+  if (seen !== value) {
+    setSeen(value);
+    setDraft(value);
+  }
+  return (
+    <input
+      {...rest}
+      type="date"
+      value={draft}
+      onChange={(e) => {
+        const v = e.target.value;
+        setDraft(v);
+        if (v === '' || (/^\d{4}-\d{2}-\d{2}$/.test(v) && Number(v.slice(0, 4)) >= 1900)) onValueChange(v);
+      }}
+      className={cx(field, 'h-9', className)}
+    />
+  );
+}
+
 /** A password box with an eye to show or hide what was typed. */
 export function PasswordInput({
   className,

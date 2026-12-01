@@ -246,6 +246,115 @@ describe('productivity and activity', () => {
   });
 });
 
+describe('leads worked on', () => {
+  const todayOf = async () =>
+    (
+      await owner.query(
+        `SELECT (now() AT TIME ZONE timezone)::date::text AS d FROM tenants WHERE id = $1`,
+        [fx.tenantId],
+      )
+    ).rows[0].d as string;
+
+  it('lists what a person did on each lead, and the list adds up to their row in the report', async () => {
+    const day = await todayOf();
+    const prod = row(await api.call('GET', '/reports/productivity', t.admin!), 'name', 'lc1')!;
+    expect(prod.userId).toBe(fx.user('lc1').id);
+    const res = await api.call(
+      'GET',
+      `/reports/worked-leads?userId=${prod.userId}&day=${day}`,
+      t.admin!,
+    );
+    expect(res.statusCode, res.body).toBe(200);
+    const body = res.json();
+    expect(body.day).toBe(day);
+    expect(body.user.name).toBe('lc1');
+    // the same figures the table shows
+    expect(body.totals).toMatchObject({
+      calls: prod.calls,
+      statusChanges: prod.statusChanges,
+      followUpsDone: prod.followUpsDone,
+    });
+    // leads added or handed over (lc1 made two) are counted, not listed
+    const handled = await owner.query(
+      `SELECT count(*)::int AS n FROM lead_activities WHERE user_id = $1 AND type IN ('assignment', 'enquiry')`,
+      [fx.user('lc1').id],
+    );
+    expect(handled.rows[0].n).toBeGreaterThan(0);
+    expect(body.totals.addedOrAssigned).toBe(handled.rows[0].n);
+    expect(JSON.stringify(body.leads)).not.toContain('"type":"enquiry"');
+    expect(JSON.stringify(body.leads)).not.toContain('"type":"assignment"');
+    // calls that belong to no lead are listed apart, not lost
+    expect(body.callsWithoutLead).toHaveLength(1);
+    const lead = body.leads.find((l: { id: string }) => l.id === tatLead);
+    expect(lead).toMatchObject({ name: 'Tat Lead', status: 'Contacted' });
+    expect(lead.leadNo).toMatch(/^\d+$/);
+    const kinds = lead.actions.map((a: { type: string }) => a.type);
+    expect(kinds).toEqual(expect.arrayContaining(['call', 'status_change', 'followup']));
+    const change = lead.actions.find((a: { type: string }) => a.type === 'status_change');
+    expect(change).toMatchObject({ newValue: 'Contacted', remark: 'Spoke' });
+    const times = lead.actions.map((a: { at: string }) => a.at);
+    expect([...times].sort()).toEqual(times); // in the order they happened
+    expect(body.truncated).toBe(false);
+  });
+
+  it('is empty for a day nothing was done', async () => {
+    const res = await api.call(
+      'GET',
+      `/reports/worked-leads?userId=${fx.user('lc1').id}&day=2020-01-01`,
+      t.admin!,
+    );
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      totals: { leads: 0, calls: 0, statusChanges: 0, followUpsDone: 0, other: 0 },
+      leads: [],
+      callsWithoutLead: [],
+    });
+  });
+
+  it('shows a counsellor their own work only, and an Admin only their team', async () => {
+    const day = await todayOf();
+    const mine = await api.call(
+      'GET',
+      `/reports/worked-leads?userId=${fx.user('lc1').id}&day=${day}`,
+      t.lc1!,
+    );
+    expect(mine.statusCode, mine.body).toBe(200);
+    const others = await api.call(
+      'GET',
+      `/reports/worked-leads?userId=${fx.user('lc1').id}&day=${day}`,
+      t.lc2!,
+    );
+    expect(others.statusCode).toBe(404);
+    expect(errorCode(others)).toBe('NOT_FOUND');
+    const stranger = await api.call(
+      'GET',
+      `/reports/worked-leads?userId=${fx.user('lc1').id}&day=${day}`,
+      t.admin2!,
+    );
+    expect(stranger.statusCode).toBe(404);
+  });
+
+  it('refuses a missing person or a day that is not a date', async () => {
+    const day = await todayOf();
+    expect((await api.call('GET', `/reports/worked-leads?day=${day}`, t.admin!)).statusCode).toBe(
+      400,
+    );
+    expect(
+      (
+        await api.call(
+          'GET',
+          `/reports/worked-leads?userId=${fx.user('lc1').id}&day=soon`,
+          t.admin!,
+        )
+      ).statusCode,
+    ).toBe(400);
+    expect(
+      (await api.call('GET', `/reports/worked-leads?userId=not-an-id&day=${day}`, t.admin!))
+        .statusCode,
+    ).toBe(400);
+  });
+});
+
 describe('lead and call reports', () => {
   it('groups leads by source, status, counsellor and day', async () => {
     const src = await api.call('GET', '/reports/leads?groupBy=source', t.admin!);

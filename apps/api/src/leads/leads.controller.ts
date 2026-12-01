@@ -27,6 +27,8 @@ import {
   ExportLeadsDto,
   ListLeadsDto,
   NoteDto,
+  HandOutDto,
+  TakeBackDto,
   TransferLeadsDto,
   UpdateLeadDto,
 } from './leads.dto.js';
@@ -103,6 +105,47 @@ export class LeadsController {
   @HttpCode(200)
   transfer(@CurrentAuth() auth: AuthContext, @Body() body: TransferLeadsDto) {
     return this.leads.transferAll(auth, body);
+  }
+
+  /** What taking back these leads would do (how many, from whom). Changes nothing. */
+  @RequirePermissions('lead.dump')
+  @Post('take-back/preview')
+  @HttpCode(200)
+  takeBackPreview(@CurrentAuth() auth: AuthContext, @Body() body: TakeBackDto) {
+    return this.leads.takeBackPreview(auth, body);
+  }
+
+  /** The lead dump: takes leads back from counsellors into the caller's name. Run again while `remaining` is more than 0. */
+  @RequirePermissions('lead.dump')
+  @Heavy()
+  @Post('take-back')
+  @HttpCode(200)
+  takeBack(@CurrentAuth() auth: AuthContext, @Body() body: TakeBackDto) {
+    return this.leads.takeBack(auth, body);
+  }
+
+  /** What the lead dump holds, and what has been taken back and handed out: the Super Admins' panel. */
+  @RequirePermissions('lead.dump')
+  @Get('dump/summary')
+  dumpSummary(@CurrentAuth() auth: AuthContext) {
+    return this.leads.dumpSummary(auth);
+  }
+
+  /** Who would get how many leads if the dump were handed out now. Changes nothing. */
+  @RequirePermissions('lead.dump')
+  @Post('hand-out/preview')
+  @HttpCode(200)
+  handOutPreview(@CurrentAuth() auth: AuthContext, @Body() body: HandOutDto) {
+    return this.leads.handOutPreview(auth, body);
+  }
+
+  /** Hands the dump's open leads out to the counsellors who are working now, up to `perPerson` each. */
+  @RequirePermissions('lead.dump')
+  @Heavy()
+  @Post('hand-out')
+  @HttpCode(200)
+  handOut(@CurrentAuth() auth: AuthContext, @Body() body: HandOutDto) {
+    return this.leads.handOut(auth, body);
   }
 
   @RequirePermissions('lead.assign')

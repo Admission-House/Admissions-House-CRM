@@ -9,8 +9,11 @@ import { DatabaseService, Trx } from '../database/database.service.js';
 import { LeadsService } from '../leads/leads.service.js';
 import { monthStart } from '../payroll/payroll-rules.js';
 import type { Report } from './report-file.js';
+import { groupByLead, totalsOf, type WorkedLead, type WorkedRow } from './worked-leads.js';
 
 const MAX_DAYS = 366;
+/** The most actions listed for one person and day; a counsellor does not do more than this in a day. */
+const MAX_WORKED_ROWS = 3000;
 /** A person with no activity for this long, while signed in, is shown as idle. */
 const IDLE_AFTER_MIN = 10;
 
@@ -201,6 +204,7 @@ export class ReportsService {
         return parts.length ? sql<SqlBool>`${sql.join(parts, sql` AND `)}` : sql<SqlBool>`true`;
       };
       const { rows } = await sql<{
+        user_id: string;
         name: string;
         day: string;
         calls: string;
@@ -218,8 +222,8 @@ export class ReportsService {
           UNION ALL
           SELECT f.user_id, (f.done_at AT TIME ZONE ${tz})::date, 0, 0, 0, 0, 1
           FROM followups f WHERE f.done_at >= ${r.fromTs}::timestamptz AND f.done_at < ${r.toTs}::timestamptz AND ${who('f.user_id')})
-        SELECT u.name, m.day::text AS day, sum(calls) AS calls, sum(connected) AS connected, sum(talk) AS talk, sum(changes) AS changes, sum(followups) AS followups
-        FROM m JOIN users u ON u.id = m.user_id GROUP BY u.name, m.day ORDER BY m.day DESC, u.name`.execute(
+        SELECT u.id AS user_id, u.name, m.day::text AS day, sum(calls) AS calls, sum(connected) AS connected, sum(talk) AS talk, sum(changes) AS changes, sum(followups) AS followups
+        FROM m JOIN users u ON u.id = m.user_id GROUP BY u.id, u.name, m.day ORDER BY m.day DESC, u.name`.execute(
         trx,
       );
       return {
@@ -237,6 +241,8 @@ export class ReportsService {
         ],
         rows: rows.map((x) => ({
           day: x.day,
+          // Not a column: lets the screen open "the leads this person worked on this day".
+          userId: x.user_id,
           name: x.name,
           calls: Number(x.calls),
           connected: Number(x.connected),
@@ -333,7 +339,7 @@ export class ReportsService {
       const r = await this.range(trx, q);
       const scoped = scopeCondition(auth, 'a.user_id');
       const { rows } = await sql<Record<string, string>>`
-        SELECT (a.created_at AT TIME ZONE ${r.tz})::date::text AS day, u.name,
+        SELECT (a.created_at AT TIME ZONE ${r.tz})::date::text AS day, u.name, u.id AS user_id,
                count(*) AS total, count(*) FILTER (WHERE a.type = 'note') AS notes, count(*) FILTER (WHERE a.type = 'status_change') AS status_changes,
                count(*) FILTER (WHERE a.type = 'call') AS calls, count(*) FILTER (WHERE a.type = 'followup') AS followups,
                count(*) FILTER (WHERE a.type = 'document') AS documents, count(*) FILTER (WHERE a.type = 'shortlist') AS shortlists,
@@ -341,7 +347,7 @@ export class ReportsService {
         FROM lead_activities a JOIN users u ON u.id = a.user_id
         WHERE a.created_at >= ${r.fromTs}::timestamptz AND a.created_at < ${r.toTs}::timestamptz ${andIf(scoped)}
           ${q.userId ? sql`AND a.user_id = ${q.userId}::uuid` : sql``}
-        GROUP BY 1, 2 ORDER BY 1 DESC, 2`.execute(trx);
+        GROUP BY 1, 2, 3 ORDER BY 1 DESC, 2`.execute(trx);
       return {
         title: 'Activity',
         from: r.from,
@@ -360,6 +366,7 @@ export class ReportsService {
         ],
         rows: rows.map((x) => ({
           day: x.day!,
+          userId: x.user_id!,
           name: x.name!,
           total: Number(x.total),
           notes: Number(x.notes),
@@ -370,6 +377,135 @@ export class ReportsService {
           shortlists: Number(x.shortlists),
           other: Number(x.other),
         })),
+      };
+    });
+  }
+
+  // ----------------------------------------------------------- worked leads
+
+  /**
+   * The leads one person worked on during one day, and what they did on each: the lines behind that
+   * person's row in the Productivity and Activity reports. It reads the same records those reports
+   * count (calls, status changes, finished follow-ups), plus the notes, documents and detail changes
+   * the Activity report counts, so a manager can see the work and not only the totals.
+   */
+  workedLeads(auth: AuthContext, q: { userId: string; day: string }) {
+    return this.db.withTenant(auth.tenantId, async (trx) => {
+      // A person outside the caller's reach is "not found", the same as one that does not exist.
+      const who = await sql<{ id: string; name: string }>`
+        SELECT u.id, u.name FROM users u WHERE u.id = ${q.userId}::uuid ${andIf(scopeCondition(auth, 'u.id'))}`.execute(
+        trx,
+      );
+      const person = who.rows[0];
+      if (!person) throw AppError.notFound('Person');
+
+      const r = await this.range(trx, { from: q.day, to: q.day });
+      const { rows } = await sql<{
+        lead_id: string | null;
+        at: Date;
+        kind: WorkedRow['kind'];
+        type: string | null;
+        field: string | null;
+        old_value: string | null;
+        new_value: string | null;
+        remark: string | null;
+        direction: string | null;
+        outcome: string | null;
+        duration_sec: number | null;
+        via: string | null;
+        note: string | null;
+      }>`
+        SELECT * FROM (
+          SELECT c.lead_id, c.started_at AS at, 'call' AS kind, NULL AS type, NULL AS field, NULL AS old_value, NULL AS new_value,
+                 NULL AS remark, c.direction, c.outcome, c.duration_sec, c.via, NULL AS note
+          FROM call_log c
+          WHERE c.user_id = ${person.id}::uuid AND c.started_at >= ${r.fromTs}::timestamptz AND c.started_at < ${r.toTs}::timestamptz
+          UNION ALL
+          SELECT a.lead_id, a.created_at, 'activity', a.type, a.field, a.old_value, a.new_value,
+                 a.remark, NULL, NULL, NULL, NULL, NULL
+          FROM lead_activities a
+          WHERE a.user_id = ${person.id}::uuid AND a.created_at >= ${r.fromTs}::timestamptz AND a.created_at < ${r.toTs}::timestamptz
+            AND a.type NOT IN ('call', 'assignment', 'enquiry')
+          UNION ALL
+          SELECT f.lead_id, f.done_at, 'followup_done', NULL, NULL, NULL, NULL,
+                 NULL, NULL, NULL, NULL, NULL, f.note
+          FROM followups f
+          WHERE f.user_id = ${person.id}::uuid AND f.done_at >= ${r.fromTs}::timestamptz AND f.done_at < ${r.toTs}::timestamptz
+        ) e ORDER BY e.at DESC LIMIT ${MAX_WORKED_ROWS + 1}`.execute(trx);
+
+      const truncated = rows.length > MAX_WORKED_ROWS;
+      const raw: WorkedRow[] = rows.slice(0, MAX_WORKED_ROWS).map((x) => ({
+        leadId: x.lead_id,
+        at: x.at,
+        kind: x.kind,
+        type: x.type,
+        field: x.field,
+        oldValue: x.old_value,
+        newValue: x.new_value,
+        remark: x.remark,
+        direction: x.direction,
+        outcome: x.outcome,
+        durationSec: x.duration_sec,
+        via: x.via,
+        note: x.note,
+      }));
+
+      const ids = [...new Set(raw.map((x) => x.leadId).filter((x): x is string => !!x))];
+      const known = new Map<string, Omit<WorkedLead, 'actions'>>();
+      if (ids.length) {
+        const found = await sql<{
+          id: string;
+          lead_no: string;
+          name: string;
+          status: string | null;
+          assignee: string | null;
+          removed: boolean;
+        }>`
+          SELECT l.id, l.lead_no::text AS lead_no, l.name, s.name AS status, a.name AS assignee, l.deleted_at IS NOT NULL AS removed
+          FROM leads l LEFT JOIN lead_statuses s ON s.id = l.status_id LEFT JOIN users a ON a.id = l.assigned_to
+          WHERE l.id = ANY(${ids}::uuid[])`.execute(trx);
+        // A deleted lead keeps its number (to tell it apart) but nothing about the student.
+        for (const l of found.rows)
+          known.set(
+            l.id,
+            l.removed
+              ? {
+                  id: l.id,
+                  leadNo: l.lead_no,
+                  name: 'Removed lead',
+                  status: null,
+                  assignedTo: null,
+                  removed: true,
+                }
+              : {
+                  id: l.id,
+                  leadNo: l.lead_no,
+                  name: l.name,
+                  status: l.status,
+                  assignedTo: l.assignee,
+                  removed: false,
+                },
+          );
+      }
+      const grouped = groupByLead(raw, known);
+      // Leads this person added (an import, a hand-made lead) or handed to someone. The Activity report counts them, a bulk
+      // import makes hundreds in a minute, and they are not "work on a lead", so they are counted here and not listed.
+      const handled = await sql<{ n: string }>`
+        SELECT count(*) AS n FROM lead_activities a
+        WHERE a.user_id = ${person.id}::uuid AND a.type IN ('assignment', 'enquiry')
+          AND a.created_at >= ${r.fromTs}::timestamptz AND a.created_at < ${r.toTs}::timestamptz`.execute(
+        trx,
+      );
+      return {
+        day: r.from,
+        user: { id: person.id, name: person.name },
+        totals: {
+          ...totalsOf(raw, grouped.leads.length),
+          addedOrAssigned: Number(handled.rows[0]!.n),
+        },
+        leads: grouped.leads,
+        callsWithoutLead: grouped.withoutLead,
+        truncated,
       };
     });
   }

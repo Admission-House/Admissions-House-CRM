@@ -10,6 +10,7 @@ import {
   repeatsInFile,
   toRecords,
   validateRecords,
+  withStudyMode,
 } from './import-rules.js';
 import { MAX_COLUMNS, MAX_ROWS, readTable } from './spreadsheet.js';
 
@@ -261,6 +262,36 @@ describe('toRecords and validateRecords', () => {
   it('counts repeats of a phone number within the file', () => {
     const { valid } = validateRecords(toRecords(table, mapping), 'x');
     expect(repeatsInFile(valid)).toBe(1);
+  });
+
+  describe('withStudyMode: a whole file of online-course (or regular) leads', () => {
+    const { valid } = validateRecords(toRecords(table, mapping), 'x');
+
+    it('makes every lead online whatever the Mode column says', () => {
+      const all = withStudyMode(valid, 'online');
+      expect(all.map((v) => v.lead.studyMode)).toEqual(['online', 'online', 'online']);
+      expect(withStudyMode(valid, 'regular').map((v) => v.lead.studyMode)).toEqual([
+        'regular',
+        'regular',
+        'regular',
+      ]);
+    });
+
+    it('leaves the rows as the file said when no choice is made', () => {
+      expect(withStudyMode(valid, undefined).map((v) => v.lead.studyMode)).toEqual([
+        'online',
+        undefined,
+        undefined,
+      ]);
+    });
+
+    it('keeps everything else of the lead and does not change the rows it was given', () => {
+      const all = withStudyMode(valid, 'online');
+      expect(all.map((v) => [v.row, v.lead.phone, v.lead.name])).toEqual(
+        valid.map((v) => [v.row, v.lead.phone, v.lead.name]),
+      );
+      expect(valid[1]!.lead.studyMode).toBeUndefined();
+    });
   });
 });
 

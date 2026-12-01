@@ -31,6 +31,11 @@ const importFields = z
     sourceId: z.uuid(),
     assign: z.enum(['auto', 'none', 'user']).default('auto'),
     userId: z.uuid().optional(),
+    /** Every lead of the file is for online courses (or regular ones). Empty or left out: as the file says. */
+    studyMode: z.preprocess(
+      (v) => (v === '' ? undefined : v),
+      z.enum(['online', 'regular']).optional(),
+    ),
     mapping: mappingField_,
   })
   .refine((v) => (v.assign === 'user') === !!v.userId, {
@@ -74,12 +79,13 @@ export class ImportsController {
     const { fields, file } = await this.read(req);
     const parsed = importFields.safeParse(fields);
     if (!parsed.success) throw new ZodValidationException(parsed.error);
-    const { sourceId, assign, userId, mapping } = parsed.data;
+    const { sourceId, assign, userId, mapping, studyMode } = parsed.data;
     reply.status(202);
     return this.imports.create(auth, {
       ...file,
       mapping,
       sourceId,
+      studyMode,
       assign: assign === 'user' ? { mode: 'user', userId: userId! } : { mode: assign },
     });
   }

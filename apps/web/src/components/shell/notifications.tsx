@@ -92,6 +92,12 @@ export function describeNotification(n: Notification): {
         detail: typeof p.by === 'string' ? `By ${p.by}` : undefined,
         href: '/leads',
       };
+    case 'leads_taken_back':
+      return {
+        title: `${String(p.count ?? 0)} of your leads were taken back`,
+        detail: typeof p.by === 'string' ? `By ${p.by}` : undefined,
+        href: '/leads',
+      };
     case 'leave_requested':
       return {
         title: `${String(p.userName ?? 'Someone')} asked for leave`,

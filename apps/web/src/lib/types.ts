@@ -38,6 +38,8 @@ export interface Queues {
   queues: Record<string, number>;
   unassigned: number;
   dueToday: number;
+  /** Leads held by a Super Admin: taken back and waiting to be handed out. */
+  dump?: number;
   total: number;
 }
 

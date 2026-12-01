@@ -23,6 +23,7 @@ import {
   toRecords,
   validateRecords,
   ValidRow,
+  withStudyMode,
 } from './import-rules.js';
 import { readTable } from './spreadsheet.js';
 import { JobRegistry } from '../jobs/job-registry.service.js';
@@ -193,7 +194,12 @@ export class ImportsService implements OnModuleInit {
   /** Checks the file and queues it. The leads are filed in the background, a few at a time. */
   async create(
     auth: AuthContext,
-    input: ImportInput & { sourceId: string; assign: AssignInput },
+    input: ImportInput & {
+      sourceId: string;
+      assign: AssignInput;
+      /** Every lead of the file is for this kind of course; left out, each row keeps what the file says. */
+      studyMode?: 'online' | 'regular';
+    },
   ): Promise<BatchView> {
     const table = await readTable(input.data, { looksLikeHeader: leadHeaderRow });
     const mapping = applyOverride(table.header, detectMapping(table.header).mapping, input.mapping);
@@ -229,7 +235,9 @@ export class ImportsService implements OnModuleInit {
       input.filename,
       input.filename.toLowerCase().endsWith('.xlsx') ? 'xlsx' : 'csv',
     );
-    const { valid, invalid } = validateRecords(records, `import: ${fileName}`);
+    const checked = validateRecords(records, `import: ${fileName}`);
+    const invalid = checked.invalid;
+    const valid = withStudyMode(checked.valid, input.studyMode);
     if (valid.length === 0)
       throw new AppError(
         'NOTHING_TO_IMPORT',

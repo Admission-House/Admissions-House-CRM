@@ -2,7 +2,7 @@
 
 import { ChevronRight } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { Badge, Button, Empty, Input, Notice, Panel, Select, Spinner, cx } from '@/components/ui';
+import { Badge, Button, DateInput, Empty, Notice, Panel, Select, Spinner, cx } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
 import { fmtDateTime } from '@/lib/format';
 import type { Page } from '@/lib/types';
@@ -123,13 +123,12 @@ export default function AuditPage() {
       <div className="flex flex-wrap items-center gap-3 border-b border-line p-3">
         <label className="flex items-center gap-2 text-sm text-muted">
           From
-          <Input
-            type="date"
+          <DateInput
             value={from}
             max={to}
-            onChange={(e) => {
-              if (e.target.value) {
-                setFrom(e.target.value);
+            onValueChange={(v) => {
+              if (v) {
+                setFrom(v);
                 reset();
               }
             }}
@@ -138,14 +137,13 @@ export default function AuditPage() {
         </label>
         <label className="flex items-center gap-2 text-sm text-muted">
           To
-          <Input
-            type="date"
+          <DateInput
             value={to}
             min={from}
             max={today()}
-            onChange={(e) => {
-              if (e.target.value) {
-                setTo(e.target.value);
+            onValueChange={(v) => {
+              if (v) {
+                setTo(v);
                 reset();
               }
             }}

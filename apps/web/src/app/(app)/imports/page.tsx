@@ -235,6 +235,8 @@ function ImportLeads({ onImported }: { onImported: () => void }) {
   const [sourceId, setSourceId] = useState('');
   const [assign, setAssign] = useState<'auto' | 'none' | 'user'>('auto');
   const [userId, setUserId] = useState('');
+  // '' = each lead keeps what the file says (a "Mode" column), otherwise the whole file is that kind of course.
+  const [studyMode, setStudyMode] = useState<'' | 'online' | 'regular'>('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [batchId, setBatchId] = useState<string | null>(null);
@@ -312,6 +314,7 @@ function ImportLeads({ onImported }: { onImported: () => void }) {
         form.set('sourceId', sourceId);
         form.set('assign', assign);
         if (assign === 'user') form.set('userId', userId);
+        if (studyMode) form.set('studyMode', studyMode);
         form.set('mapping', JSON.stringify(mapping));
         const res = await apiRaw('/leads/import', { method: 'POST', body: form });
         const made = ((await res.json()) as Batch).id;
@@ -526,6 +529,21 @@ function ImportLeads({ onImported }: { onImported: () => void }) {
                         {s.name}
                       </option>
                     ))}
+                </Select>
+              </Field>
+              <Field
+                label="Course of these leads"
+                htmlFor="im"
+                hint="Choose Online courses when the whole file is online-course leads. They then show under Course: Online courses in Leads."
+              >
+                <Select
+                  id="im"
+                  value={studyMode}
+                  onChange={(e) => setStudyMode(e.target.value as typeof studyMode)}
+                >
+                  <option value="">As the file says (Mode column)</option>
+                  <option value="online">All are online courses</option>
+                  <option value="regular">All are regular courses</option>
                 </Select>
               </Field>
               <Field label="Give them to" htmlFor="ia">

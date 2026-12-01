@@ -776,6 +776,75 @@ describe('importing leads', () => {
 
 // ================================================================== stopping
 
+describe('a file of online-course leads', () => {
+  const modeOf = async (p: string) => (await leadByPhone(p)).study_mode as string | null;
+
+  it('makes every lead online, whatever the Mode column says, when the person says so', async () => {
+    await setPolicy('attach');
+    const [a, b, c] = [phone(), phone(), phone()];
+    const done = await runImport(
+      t.admin!,
+      file(csv('Name,Phone,Mode', `On One,${a},Regular`, `On Two,${b},`, `On Three,${c},Online`)),
+      { studyMode: 'online' },
+    );
+    expect(done.totals).toMatchObject({ created: 3 });
+    expect([await modeOf(a), await modeOf(b), await modeOf(c)]).toEqual([
+      'online',
+      'online',
+      'online',
+    ]);
+  });
+
+  it('can make a whole file regular in the same way', async () => {
+    const a = phone();
+    await runImport(t.admin!, file(csv('Name,Phone,Mode', `Reg One,${a},Online`)), {
+      studyMode: 'regular',
+    });
+    expect(await modeOf(a)).toBe('regular');
+  });
+
+  it('keeps what the file says when no choice is made, and an empty choice means no choice', async () => {
+    const [a, b, c] = [phone(), phone(), phone()];
+    await runImport(
+      t.admin!,
+      file(csv('Name,Phone,Mode', `File One,${a},Online`, `File Two,${b},`)),
+    );
+    expect([await modeOf(a), await modeOf(b)]).toEqual(['online', null]);
+    await runImport(t.admin!, file(csv('Name,Phone,Mode', `File Three,${c},Online`)), {
+      studyMode: '',
+    });
+    expect(await modeOf(c)).toBe('online');
+  });
+
+  it('refuses a kind that does not exist, and saves nothing', async () => {
+    const a = phone();
+    const before = await leadCount();
+    const res = await start(t.admin!, file(csv('Name,Phone', `Bad Mode,${a}`)), {
+      studyMode: 'hybrid',
+    });
+    expect(res.statusCode).toBe(400);
+    expect(await leadCount()).toBe(before);
+  });
+
+  it('shows up in the list filter for online courses and not in the regular one', async () => {
+    const [a, b] = [phone(), phone()];
+    await runImport(t.admin!, file(csv('Name,Phone', `List Online,${a}`)), { studyMode: 'online' });
+    await runImport(t.admin!, file(csv('Name,Phone', `List Regular,${b}`)), {
+      studyMode: 'regular',
+    });
+    const names = async (mode: string) =>
+      (
+        (await api.call('GET', `/leads?studyMode=${mode}&limit=100`, t.sa!)).json().items as {
+          name: string;
+        }[]
+      ).map((l) => l.name);
+    expect(await names('online')).toContain('List Online');
+    expect(await names('online')).not.toContain('List Regular');
+    expect(await names('regular')).toContain('List Regular');
+    expect(await names('regular')).not.toContain('List Online');
+  });
+});
+
 describe('stopping an import', () => {
   it('stops a running import: the leads filed so far stay, the rest are not filed', async () => {
     const svc = app.get(ImportsService);

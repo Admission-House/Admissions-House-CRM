@@ -3,7 +3,8 @@
 import { Download } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { ChartCard, type Row } from '@/components/charts';
-import { Button, Card, Empty, Notice, Select, Spinner } from '@/components/ui';
+import { Button, Card, Empty, Notice, Select, Spinner, cx } from '@/components/ui';
+import { WorkedLeadsModal } from './worked-leads';
 import { download, errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/use-api';
@@ -15,6 +16,12 @@ export interface Report {
   columns: { key: string; label: string }[];
   rows: Row[];
 }
+
+/** The person and day a row of Productivity or Activity stands for, when it says so. */
+const workedOf = (r: Row) =>
+  typeof r.userId === 'string' && typeof r.day === 'string' && typeof r.name === 'string'
+    ? { userId: r.userId, name: r.name, day: r.day }
+    : null;
 
 const isNumber = (v: unknown) => typeof v === 'number';
 const fmt = (v: string | number | null | undefined) =>
@@ -33,14 +40,18 @@ export function ReportView({
   path,
   query,
   chartFirst,
+  drillDown,
 }: {
   path: string;
   query?: Record<string, string | number | undefined>;
   chartFirst?: string;
+  /** Rows carry a person and a day: clicking one lists the leads that person worked on that day. */
+  drillDown?: boolean;
 }) {
   const { can } = useAuth();
   const report = useApi<Report>(path, query);
   const [pick, setPick] = useState<string>('');
+  const [open, setOpen] = useState<{ userId: string; name: string; day: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -168,6 +179,12 @@ export function ReportView({
             </div>
           )}
           <Card className="overflow-hidden">
+            {drillDown && (
+              <p className="border-b border-line px-4 py-2 text-xs text-muted">
+                Click a row to see the leads that person worked on that day and what they did on
+                each.
+              </p>
+            )}
             <div className="max-h-[32rem] overflow-auto">
               <table className="w-full text-left text-sm">
                 <thead className="sticky top-0 bg-head text-xs uppercase tracking-wide text-muted">
@@ -183,22 +200,47 @@ export function ReportView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
-                  {data.rows.map((r, i) => (
-                    <tr key={i} className="hover:bg-mint-50">
-                      {data.columns.map((c) => (
-                        <td
-                          key={c.key}
-                          className={`px-4 py-2.5 ${numeric.includes(c) ? 'tabular text-right' : ''}`}
-                        >
-                          {fmt(r[c.key])}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
+                  {data.rows.map((r, i) => {
+                    const worked = drillDown ? workedOf(r) : null;
+                    return (
+                      <tr
+                        key={i}
+                        className={cx('hover:bg-mint-50', worked && 'cursor-pointer')}
+                        {...(worked && {
+                          tabIndex: 0,
+                          title: 'See the leads this person worked on this day',
+                          onClick: () => setOpen(worked),
+                          onKeyDown: (e: React.KeyboardEvent) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setOpen(worked);
+                            }
+                          },
+                        })}
+                      >
+                        {data.columns.map((c) => (
+                          <td
+                            key={c.key}
+                            className={`px-4 py-2.5 ${numeric.includes(c) ? 'tabular text-right' : ''}`}
+                          >
+                            {fmt(r[c.key])}
+                          </td>
+                        ))}
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           </Card>
+          {open && (
+            <WorkedLeadsModal
+              userId={open.userId}
+              name={open.name}
+              day={open.day}
+              onClose={() => setOpen(null)}
+            />
+          )}
         </>
       )}
     </div>

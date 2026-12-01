@@ -2,7 +2,7 @@
 
 import { ymd } from '@/lib/format';
 import { useMemo, useState } from 'react';
-import { PageHeader, Select, Tabs, Input } from '@/components/ui';
+import { PageHeader, Select, Tabs, Input, DateInput } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
 import { ReportView } from '@/components/reports/report-view';
 import { TeamNow } from '@/components/reports/team-now';
@@ -85,22 +85,20 @@ export default function ReportsPage() {
               <>
                 <label className="flex items-center gap-2 text-sm text-muted">
                   From
-                  <Input
-                    type="date"
+                  <DateInput
                     value={from}
                     max={to}
-                    onChange={(e) => e.target.value && setFrom(e.target.value)}
+                    onValueChange={(v) => v && setFrom(v)}
                     className="w-40"
                   />
                 </label>
                 <label className="flex items-center gap-2 text-sm text-muted">
                   To
-                  <Input
-                    type="date"
+                  <DateInput
                     value={to}
                     min={from}
                     max={today()}
-                    onChange={(e) => e.target.value && setTo(e.target.value)}
+                    onValueChange={(v) => v && setTo(v)}
                     className="w-40"
                   />
                 </label>
@@ -138,6 +136,7 @@ export default function ReportsPage() {
             path={`/reports/${tab}`}
             query={query}
             chartFirst={tab === 'leads' ? 'leads' : undefined}
+            drillDown={tab === 'productivity' || tab === 'activity'}
           />
         </>
       )}

@@ -78,6 +78,12 @@ export function pushText(payload: Record<string, unknown>): PushText | null {
         body: str(payload.by) && `By ${str(payload.by)}`,
         data: {},
       };
+    case 'leads_taken_back':
+      return {
+        title: `${num(payload.count)} leads were taken back`,
+        body: str(payload.by) && `By ${str(payload.by)}`,
+        data: {},
+      };
     case 'leave_requested': {
       const to = str(payload.toDate);
       const range = `${text(payload.leaveType, 'Leave')}, ${text(payload.fromDate, '')}${to && to !== payload.fromDate ? ` to ${to}` : ''}`;

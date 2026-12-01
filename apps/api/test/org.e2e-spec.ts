@@ -66,7 +66,7 @@ describe('roles and permissions', () => {
     const total = res
       .json()
       .reduce((n: number, g: { permissions: unknown[] }) => n + g.permissions.length, 0);
-    expect(total).toBe(52);
+    expect(total).toBe(53);
     expect((await api.call('GET', '/permissions', admin, undefined, OFFICE_IP)).statusCode).toBe(
       403,
     );

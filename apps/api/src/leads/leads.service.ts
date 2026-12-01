@@ -15,6 +15,7 @@ import { NotificationsService } from '../notifications/notifications.service.js'
 import { AuditService } from '../audit/audit.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { Assignees } from './assignees.js';
+import { dealOut, mergeRuns, type DumpRun, type NotReady } from './hand-out.js';
 import { ExportRow, MAX_EXPORT_ROWS, toCsv, toXlsx } from './lead-export.js';
 import { FollowUpWriter } from './followup-writer.js';
 import { LeadWriter } from './lead-writer.js';
@@ -30,6 +31,8 @@ import type {
   AssignDto,
   BulkAssignDto,
   BulkStatusDto,
+  HandOutDto,
+  TakeBackDto,
   TransferLeadsDto,
   ChangeStatusDto,
   CreateLeadDto,
@@ -45,6 +48,14 @@ import type {
  * lead is in exactly one queue, so the counts add up.
  */
 const EFFECTIVE_QUEUE = sql`CASE WHEN s.is_open AND l.next_followup_at < now() THEN 'missed' ELSE s.queue END`;
+
+/**
+ * The lead dump: leads that sit in the name of a Super Admin. It is not a status and not a table. A lead taken back from
+ * a counsellor is given to the Super Admin who took it, and stays there, with its history, until it is handed out again.
+ * Every Super Admin sees the same dump.
+ */
+const HELD_BY_SUPER_ADMIN = sql<SqlBool>`l.assigned_to IN (
+  SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id WHERE r.system_key = 'super_admin')`;
 
 const FROM_LEADS = sql`
   FROM leads l
@@ -352,6 +363,7 @@ export class LeadsService {
         auth.dataScope,
         auth.dataScope === 'team' ? auth.userId : '-',
         auth.permissions.has('lead.assign') ? 'a' : '-',
+        auth.permissions.has('lead.dump') ? 'd' : '-',
       ].join('|');
       return this.queueCache.get(key, () => this.countQueues(auth));
     }
@@ -390,10 +402,24 @@ export class LeadsService {
         unassigned += Number(r.unassigned);
         dueToday += Number(r.due_today);
       }
+      // The dump is a view across the queues, not one of them: leads of any queue can sit in it.
+      // Only those who can use the dump are shown it, so everyone else's screen costs the database nothing extra.
+      const dump = auth.permissions.has('lead.dump')
+        ? Number(
+            (
+              await sql<{ n: string }>`
+                SELECT count(*) AS n FROM leads l
+                WHERE l.deleted_at IS NULL AND ${HELD_BY_SUPER_ADMIN} ${andIf(visible)}`.execute(
+                trx,
+              )
+            ).rows[0]!.n,
+          )
+        : 0;
       return {
         queues: counts,
         unassigned,
         dueToday,
+        dump,
         total: Object.values(counts).reduce((a, b) => a + b, 0),
       };
     });
@@ -816,6 +842,323 @@ export class LeadsService {
     });
   }
 
+  // ---------------------------------------------------------------- the dump
+
+  /**
+   * The leads a take-back means: the ones ticked, or every lead the list's filters match. Leads the caller already holds
+   * are left out (taking back what is already yours moves nothing, and a run that finds them again would never finish),
+   * unless `includeMine` is set, which is how the preview counts them.
+   */
+  private takeBackWhere(auth: AuthContext, dto: TakeBackDto, includeMine = false) {
+    let c: ReturnType<typeof sql<SqlBool>>[];
+    if (dto.leadIds) {
+      c = [sql<SqlBool>`l.deleted_at IS NULL`, sql<SqlBool>`l.id = ANY(${dto.leadIds}::uuid[])`];
+      const visible = leadVisibility(auth);
+      if (visible) c.push(visible as never);
+    } else {
+      c = this.filters(auth, { ...dto.filter!, limit: 1, sort: 'newest', dir: 'asc' });
+    }
+    if (!includeMine) c.push(sql<SqlBool>`l.assigned_to IS DISTINCT FROM ${auth.userId}::uuid`);
+    return sql.join(c, sql` AND `);
+  }
+
+  /** What a take-back would do, before it is done: how many leads, and from whom. Nothing is changed. */
+  takeBackPreview(auth: AuthContext, dto: TakeBackDto) {
+    return this.db.withTenant(auth.tenantId, async (trx) => {
+      const { rows } = await sql<{ id: string | null; name: string | null; n: string }>`
+        SELECT l.assigned_to AS id, a.name, count(*) AS n
+        ${FROM_LEADS}
+        WHERE ${this.takeBackWhere(auth, dto)}
+        GROUP BY l.assigned_to, a.name
+        ORDER BY count(*) DESC, a.name`.execute(trx);
+      const mine = await sql<{ n: string }>`
+        SELECT count(*) AS n ${FROM_LEADS}
+        WHERE ${this.takeBackWhere(auth, dto, true)} AND l.assigned_to = ${auth.userId}::uuid`.execute(
+        trx,
+      );
+      return {
+        total: rows.reduce((n, r) => n + Number(r.n), 0),
+        from: rows
+          .filter((r) => r.id)
+          .map((r) => ({ id: r.id!, name: r.name ?? 'Unknown', leads: Number(r.n) })),
+        unassigned: Number(rows.find((r) => !r.id)?.n ?? 0),
+        alreadyYours: Number(mine.rows[0]!.n),
+      };
+    });
+  }
+
+  /**
+   * Takes leads back from the people who hold them and puts them in the caller's name: the lead dump. Nothing is deleted:
+   * each lead keeps its status, notes, calls and history, and gets a line saying it was taken back. The previous owners
+   * are told how many leads were taken. At most MAX_TRANSFER leads move per call; the answer says how many are left, so
+   * the screen calls again until none are.
+   */
+  takeBack(auth: AuthContext, dto: TakeBackDto) {
+    return this.db.withTenant(auth.tenantId, async (trx) => {
+      const me = await this.assignable(trx, auth, auth.userId, true);
+      const where = this.takeBackWhere(auth, dto);
+      const { rows: due } = await sql<{ id: string }>`
+        SELECT l.id ${FROM_LEADS} WHERE ${where}
+        ORDER BY l.created_at, l.id LIMIT ${MAX_TRANSFER}`.execute(trx);
+      const ids = due.map((r) => r.id);
+      const { rows: total } = await sql<{ n: string }>`
+        SELECT count(*) AS n ${FROM_LEADS} WHERE ${where}`.execute(trx);
+      const remaining = Math.max(0, Number(total[0]!.n) - ids.length);
+
+      const from = new Map<string, { name: string; leads: number }>();
+      let unassigned = 0;
+      for (let at = 0; at < ids.length; at += 200) {
+        const batch = await this.lockMany(trx, auth, ids.slice(at, at + 200));
+        for (const lead of batch) {
+          if (!lead.assigned_to) unassigned++;
+          else {
+            const seen = from.get(lead.assigned_to);
+            if (seen) seen.leads++;
+            else from.set(lead.assigned_to, { name: lead.assignee_name ?? 'Unknown', leads: 1 });
+          }
+        }
+        await this.reassign(trx, auth, batch, me, `Taken back by ${auth.name}`);
+      }
+      for (const [userId, f] of from)
+        await this.notifications.notify(trx, {
+          tenantId: auth.tenantId,
+          userIds: [userId],
+          type: 'assignment',
+          payload: { event: 'leads_taken_back', count: f.leads, by: auth.name },
+        });
+      const people = [...from].map(([id, f]) => ({ id, name: f.name, leads: f.leads }));
+      await this.audit.by(trx, auth, {
+        action: 'lead.take_back',
+        entity: 'user',
+        entityId: auth.userId,
+        after: { moved: ids.length, remaining, unassigned, from: people },
+      });
+      return { moved: ids.length, remaining, unassigned, from: people };
+    });
+  }
+
+  /**
+   * What the lead dump holds and what has moved in and out of it: for the Super Admins, who all see the same figures.
+   * "In" is what was taken back from counsellors, "out" what was handed out again, both from the audit log, so the record
+   * is the same one that is kept for every change. Leads put straight into a Super Admin's name (an import given to one
+   * person) are in the dump but are not "taken back", so they appear in the first figure and not in the others.
+   */
+  dumpSummary(auth: AuthContext) {
+    return this.db.withTenant(auth.tenantId, async (trx) => {
+      const visible = leadVisibility(auth);
+      const held = await sql<{
+        total: string;
+        open: string;
+        closed: string;
+        open_online: string;
+        open_regular: string;
+        open_other: string;
+      }>`
+        SELECT count(*) AS total,
+               count(*) FILTER (WHERE s.is_open) AS open,
+               count(*) FILTER (WHERE NOT s.is_open) AS closed,
+               count(*) FILTER (WHERE s.is_open AND l.study_mode = 'online') AS open_online,
+               count(*) FILTER (WHERE s.is_open AND l.study_mode = 'regular') AS open_regular,
+               count(*) FILTER (WHERE s.is_open AND l.study_mode IS NULL) AS open_other
+        FROM leads l JOIN lead_statuses s ON s.id = l.status_id
+        WHERE l.deleted_at IS NULL AND ${HELD_BY_SUPER_ADMIN} ${andIf(visible)}`.execute(trx);
+
+      const { rows: runs } = await sql<{
+        at: Date;
+        actor_id: string | null;
+        actor_name: string | null;
+        action: string;
+        after: {
+          moved?: number;
+          unassigned?: number;
+          handedOut?: number;
+          from?: { name: string; leads: number }[];
+          to?: { name: string; leads: number }[];
+        } | null;
+        today: boolean;
+      }>`
+        SELECT a.created_at AS at, a.actor_id, u.name AS actor_name, a.action, a.after,
+               (a.created_at AT TIME ZONE t.timezone)::date = (now() AT TIME ZONE t.timezone)::date AS today
+        FROM audit_logs a CROSS JOIN tenants t LEFT JOIN users u ON u.id = a.actor_id
+        WHERE a.action IN ('lead.take_back', 'lead.hand_out')
+        ORDER BY a.created_at DESC, a.id DESC
+        LIMIT 2000`.execute(trx);
+
+      const totals = {
+        takenBack: { today: 0, allTime: 0 },
+        handedOut: { today: 0, allTime: 0 },
+      };
+      const parsed: DumpRun[] = [];
+      for (const r of runs) {
+        const back = r.action === 'lead.take_back';
+        const leads = Number((back ? r.after?.moved : r.after?.handedOut) ?? 0);
+        const t = back ? totals.takenBack : totals.handedOut;
+        t.allTime += leads;
+        if (r.today) t.today += leads;
+        if (leads > 0)
+          parsed.push({
+            at: r.at,
+            actorId: r.actor_id,
+            actorName: r.actor_name,
+            action: back ? 'take_back' : 'hand_out',
+            leads,
+            people: [
+              ...((back ? r.after?.from : r.after?.to) ?? []).map((p) => ({
+                name: p.name,
+                leads: p.leads,
+              })),
+              // Leads that nobody held when they were taken back have no name to show.
+              ...(back && r.after?.unassigned
+                ? [{ name: 'Not assigned', leads: r.after.unassigned }]
+                : []),
+            ],
+          });
+      }
+      const h = held.rows[0]!;
+      return {
+        inDump: {
+          total: Number(h.total),
+          open: Number(h.open),
+          closed: Number(h.closed),
+          openOnline: Number(h.open_online),
+          openRegular: Number(h.open_regular),
+          openOther: Number(h.open_other),
+        },
+        takenBack: totals.takenBack,
+        handedOut: totals.handedOut,
+        log: mergeRuns(parsed).slice(0, 30),
+      };
+    });
+  }
+
+  /**
+   * The counsellors the dump could be handed to, each with the reason they cannot take leads right now, if any. The test is
+   * the one automatic hand-out uses for a new lead: checked in today and not out, not on approved leave, not on a break,
+   * and their "automatic leads" switch on (a person taken off automatic leads is not given a pile by hand either).
+   */
+  private async handOutPeople(trx: Trx, dto: HandOutDto) {
+    const { rows } = await sql<{ id: string; name: string; auto: boolean }>`
+      SELECT u.id, u.name, u.receives_auto_leads AS auto
+      FROM users u JOIN roles r ON r.id = u.role_id
+      WHERE u.status = 'active' AND r.system_key = 'counsellor'
+      ORDER BY u.name, u.id`.execute(trx);
+    const people: { id: string; name: string; notReady: NotReady | null }[] = [];
+    for (const u of rows) {
+      let notReady: NotReady | null;
+      if (dto.userIds && !dto.userIds.includes(u.id)) notReady = 'not_chosen';
+      else
+        notReady =
+          (await this.assignees.unavailableReason(trx, u.id)) ?? (u.auto ? null : 'auto_off');
+      people.push({ id: u.id, name: u.name, notReady });
+    }
+    return people;
+  }
+
+  /** The dump's leads that can be handed out: open ones (a closed lead is not work), of the kind of course chosen. */
+  private handOutWhere(auth: AuthContext, dto: HandOutDto) {
+    const c = [sql<SqlBool>`l.deleted_at IS NULL`, HELD_BY_SUPER_ADMIN, sql<SqlBool>`s.is_open`];
+    if (dto.studyMode) c.push(sql<SqlBool>`l.study_mode = ${dto.studyMode}`);
+    const visible = leadVisibility(auth);
+    if (visible) c.push(visible as never);
+    return sql.join(c, sql` AND `);
+  }
+
+  /** Who would get how many leads if the dump were handed out now. Nothing is changed. */
+  handOutPreview(auth: AuthContext, dto: HandOutDto) {
+    return this.db.withTenant(auth.tenantId, async (trx) => {
+      const people = await this.handOutPeople(trx, dto);
+      const ready = people.filter((p) => !p.notReady);
+      const { rows } = await sql<{ n: string }>`
+        SELECT count(*) AS n FROM leads l JOIN lead_statuses s ON s.id = l.status_id
+        WHERE ${this.handOutWhere(auth, dto)}`.execute(trx);
+      const inDump = Number(rows[0]!.n);
+      const closed = await sql<{ n: string }>`
+        SELECT count(*) AS n FROM leads l JOIN lead_statuses s ON s.id = l.status_id
+        WHERE l.deleted_at IS NULL AND ${HELD_BY_SUPER_ADMIN} AND NOT s.is_open`.execute(trx);
+      const dealt = dealOut(
+        Array.from({ length: Math.min(inDump, ready.length * dto.perPerson) }, (_v, i) =>
+          String(i),
+        ),
+        ready,
+        dto.perPerson,
+      );
+      return {
+        perPerson: dto.perPerson,
+        inDump,
+        closedInDump: Number(closed.rows[0]!.n),
+        willHandOut: [...dealt.values()].reduce((n, l) => n + l.length, 0),
+        people: people.map((p) => ({
+          id: p.id,
+          name: p.name,
+          notReady: p.notReady,
+          willGet: dealt.get(p.id)?.length ?? 0,
+        })),
+      };
+    });
+  }
+
+  /**
+   * Hands the open leads of the dump out to the counsellors who are working now: each gets up to `perPerson`, dealt in turn
+   * from the oldest lead, so when the dump is short nobody gets a full pile while another gets none. What is left stays in
+   * the dump for the next time. Each lead keeps its status and history and gets a line saying where it came from; each
+   * counsellor is told how many they were given.
+   */
+  handOut(auth: AuthContext, dto: HandOutDto) {
+    return this.db.withTenant(auth.tenantId, async (trx) => {
+      const ready = (await this.handOutPeople(trx, dto)).filter((p) => !p.notReady);
+      if (ready.length === 0)
+        throw new AppError(
+          'NO_ONE_AVAILABLE',
+          'No counsellor is ready to take leads right now. They must have checked in, not be on a break or leave, and not be taken off automatic leads.',
+          409,
+        );
+      // The rows are locked as they are read, and a lead another Super Admin is handing out at this moment is skipped,
+      // so one lead can never go to two people.
+      const { rows: due } = await sql<{ id: string }>`
+        SELECT l.id FROM leads l JOIN lead_statuses s ON s.id = l.status_id
+        WHERE ${this.handOutWhere(auth, dto)}
+        ORDER BY l.created_at, l.id
+        LIMIT ${ready.length * dto.perPerson}
+        FOR UPDATE OF l SKIP LOCKED`.execute(trx);
+      const dealt = dealOut(
+        due.map((r) => r.id),
+        ready,
+        dto.perPerson,
+      );
+      const to: { id: string; name: string; leads: number }[] = [];
+      for (const person of ready) {
+        const ids = dealt.get(person.id) ?? [];
+        if (ids.length === 0) continue;
+        const leads = await this.lockMany(trx, auth, ids);
+        await this.reassign(
+          trx,
+          auth,
+          leads,
+          person,
+          `Handed out from the lead dump by ${auth.name}`,
+        );
+        to.push({ id: person.id, name: person.name, leads: ids.length });
+      }
+      const handedOut = to.reduce((n, p) => n + p.leads, 0);
+      const { rows: left } = await sql<{ n: string }>`
+        SELECT count(*) AS n FROM leads l JOIN lead_statuses s ON s.id = l.status_id
+        WHERE ${this.handOutWhere(auth, dto)}`.execute(trx);
+      await this.audit.by(trx, auth, {
+        action: 'lead.hand_out',
+        entity: 'user',
+        entityId: auth.userId,
+        after: {
+          perPerson: dto.perPerson,
+          studyMode: dto.studyMode ?? null,
+          handedOut,
+          left: Number(left[0]!.n),
+          to,
+        },
+      });
+      return { handedOut, left: Number(left[0]!.n), to };
+    });
+  }
+
   /**
    * Takes the leads one person holds and gives them to others, shared out evenly in turn. It is for
    * the day someone is not doing well and their work has to go elsewhere. Only leads the caller may
@@ -1000,6 +1343,7 @@ export class LeadsService {
     if (q.studyMode) c.push(sql<SqlBool>`l.study_mode = ${q.studyMode}`);
     if (q.assignedTo === 'me') c.push(sql<SqlBool>`l.assigned_to = ${auth.userId}::uuid`);
     else if (q.assignedTo === 'unassigned') c.push(sql<SqlBool>`l.assigned_to IS NULL`);
+    else if (q.assignedTo === 'dump') c.push(HELD_BY_SUPER_ADMIN);
     else if (q.assignedTo) c.push(sql<SqlBool>`l.assigned_to = ${q.assignedTo}::uuid`);
     if (q.createdFrom)
       c.push(
@@ -1201,6 +1545,7 @@ export class LeadsService {
     auth: AuthContext,
     leads: LockedLead[],
     target: { id: string; name: string } | null,
+    remark?: string,
   ): Promise<void> {
     const ids = leads.map((l) => l.id);
     await sql`
@@ -1223,7 +1568,7 @@ export class LeadsService {
         field: 'assigned_to',
         oldValue: lead.assignee_name,
         newValue: target?.name ?? null,
-        remark: `By ${auth.name}`,
+        remark: remark ?? `By ${auth.name}`,
       })),
     );
     if (target && target.id !== auth.userId) {

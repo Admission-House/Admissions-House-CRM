@@ -13,18 +13,23 @@ import {
   Plus,
   Search,
   SlidersHorizontal,
+  Undo2,
   X,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AddLeadModal } from '@/components/leads/add-lead-modal';
+import { DumpPanel } from '@/components/leads/dump-panel';
+import { HandOutModal } from '@/components/leads/hand-out-modal';
+import { TakeBackModal } from '@/components/leads/take-back-modal';
 import {
   Avatar,
   Badge,
   Button,
   Card,
   Empty,
+  DateInput,
   Input,
   Notice,
   PageHeader,
@@ -91,6 +96,16 @@ const ORDER_BY: Record<string, string> = {
   followup: 'followup',
   updated: 'updated',
 };
+
+/**
+ * The days the date boxes ask for. One date alone means that day only, not "that day and everything before
+ * (or after) it"; two dates mean the days from the first to the second, both included.
+ */
+function dayRange(f: { createdFrom: string; createdTo: string }) {
+  const from = f.createdFrom || f.createdTo;
+  const to = f.createdTo || f.createdFrom;
+  return { createdFrom: from, createdTo: to };
+}
 
 /** "Received in the last ...", for when a lead came in a few hours or days ago rather than on a calendar date. */
 const SINCE = [
@@ -424,6 +439,10 @@ function Leads() {
     return c && c.url === here ? { key: JSON.stringify(c.query), cursors: c.cursors } : null;
   });
   const [adding, setAdding] = useState(false);
+  const [takingBack, setTakingBack] = useState(false);
+  const [handingOut, setHandingOut] = useState(false);
+  // Bumped after the dump changes, so its panel asks for the new figures.
+  const [dumpVersion, setDumpVersion] = useState(0);
   const [exporting, setExporting] = useState(false);
   const [notice, setNotice] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -468,17 +487,33 @@ function Leads() {
   // The Follow-up queue is a list of calls to make: the one due soonest comes first, unless the person chose another order.
   // "All" is the leads still being worked: a lead given a closed status leaves it and is found under Closed. A search,
   // a chosen status or the junk-only filter still looks through every lead, closed ones too.
-  const allOpen = !filters.queue && !filters.q && !filters.statusId && filters.junk !== 'only';
+  // The lead dump shows everything held there, closed leads too: it is a place to hand leads out from, not a work queue.
+  const allOpen =
+    !filters.queue &&
+    !filters.q &&
+    !filters.statusId &&
+    filters.junk !== 'only' &&
+    filters.assignedTo !== 'dump';
   const query = useMemo(() => {
     const { since, ...rest } = filters;
     return {
-      ...Object.fromEntries(Object.entries(rest).filter(([, v]) => v)),
+      ...Object.fromEntries(Object.entries({ ...rest, ...dayRange(filters) }).filter(([, v]) => v)),
       ...(allOpen && { queue: 'open' }),
       ...(since && { createdAfter: sinceIso(since) }),
       ...(filters.queue === 'followup' && !filters.sort && { sort: 'followup' }),
       limit: PAGE_SIZE,
     };
   }, [filters, allOpen]);
+  // The same filters without paging or sorting, for "take back every lead this list matches".
+  const takeBackFilter = useMemo(
+    () =>
+      Object.fromEntries(
+        Object.entries(query)
+          .filter(([k]) => !['limit', 'sort', 'orderBy', 'dir', 'cursor'].includes(k))
+          .map(([k, v]) => [k, String(v)]),
+      ),
+    [query],
+  );
   const queryKey = JSON.stringify(query);
   const cursors = useMemo<(string | null)[]>(
     () => (trail?.key === queryKey ? trail.cursors : [null]),
@@ -571,20 +606,8 @@ function Leads() {
     setExporting(true);
     setNotice(null);
     try {
-      const {
-        q,
-        queue,
-        statusId,
-        sourceId,
-        assignedTo,
-        intent,
-        studyMode,
-        followup,
-        createdFrom,
-        createdTo,
-        since,
-        junk,
-      } = filters;
+      const { q, queue, statusId, sourceId, assignedTo, intent, studyMode, followup, since, junk } =
+        filters;
       await download('/leads/export', {
         q,
         queue: allOpen ? 'open' : queue,
@@ -594,9 +617,8 @@ function Leads() {
         intent,
         studyMode,
         followup,
-        createdFrom,
-        createdTo,
         junk,
+        ...dayRange(filters),
         ...(since && { createdAfter: sinceIso(since) }),
         format,
       });
@@ -645,6 +667,11 @@ function Leads() {
                 <Download className="h-3.5 w-3.5" aria-hidden /> Export
               </Button>
             )}
+            {can('lead.dump') && (
+              <Button variant="secondary" onClick={() => setTakingBack(true)}>
+                <Undo2 className="h-3.5 w-3.5" aria-hidden /> Take back
+              </Button>
+            )}
             {can('lead.create') && (
               <Button onClick={() => setAdding(true)}>
                 <Plus className="h-3.5 w-3.5" aria-hidden /> New lead
@@ -653,6 +680,47 @@ function Leads() {
           </>
         }
       />
+
+      {takingBack && (
+        <TakeBackModal
+          ids={[...selected]}
+          filter={takeBackFilter}
+          onClose={() => setTakingBack(false)}
+          onDone={(moved) => {
+            setTakingBack(false);
+            setSelected(new Set());
+            setDumpVersion((v) => v + 1);
+            queues.reload();
+            first.reload();
+            if (moved > 0)
+              setNotice({
+                tone: 'ok',
+                text: `${moved.toLocaleString('en-IN')} ${moved === 1 ? 'lead was' : 'leads were'} taken back into the lead dump.`,
+              });
+          }}
+        />
+      )}
+
+      {handingOut && (
+        <HandOutModal
+          onClose={() => setHandingOut(false)}
+          onDone={(handedOut) => {
+            setHandingOut(false);
+            setDumpVersion((v) => v + 1);
+            queues.reload();
+            first.reload();
+            if (handedOut > 0)
+              setNotice({
+                tone: 'ok',
+                text: `${handedOut.toLocaleString('en-IN')} ${handedOut === 1 ? 'lead was' : 'leads were'} handed out from the lead dump.`,
+              });
+          }}
+        />
+      )}
+
+      {filters.assignedTo === 'dump' && can('lead.dump') && (
+        <DumpPanel version={dumpVersion} onHandOut={() => setHandingOut(true)} />
+      )}
 
       {notice && (
         <div className="mb-3">
@@ -687,6 +755,36 @@ function Leads() {
             </button>
           );
         })}
+      </div>
+
+      <div
+        className="mb-3 flex flex-wrap items-center gap-2 text-sm"
+        role="group"
+        aria-label="Kind of course"
+      >
+        <span className="text-xs font-medium text-muted">Course:</span>
+        {(
+          [
+            ['', 'All'],
+            ['online', 'Online courses'],
+            ['regular', 'Regular'],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            aria-pressed={filters.studyMode === key}
+            onClick={() => set({ studyMode: key })}
+            className={cx(
+              'rounded-full border px-3 py-1 text-xs font-medium',
+              filters.studyMode === key
+                ? 'border-brand bg-brand text-white'
+                : 'border-line bg-surface text-muted hover:text-ink',
+            )}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       {filters.queue === 'followup' && (
@@ -814,6 +912,7 @@ function Leads() {
               <option value="">Anyone</option>
               <option value="me">Me</option>
               {can('lead.assign') && <option value="unassigned">Not assigned</option>}
+              {can('lead.dump') && <option value="dump">Lead dump</option>}
               {people.data?.items.map((u) => (
                 <option key={u.id} value={u.id}>
                   {u.name}
@@ -853,20 +952,31 @@ function Leads() {
               <span className="pointer-events-none absolute -top-2 left-2 bg-surface px-1 text-xs font-medium text-muted">
                 Added from
               </span>
-              <Input
-                type="date"
+              <DateInput
                 value={filters.createdFrom}
-                onChange={(e) => set({ createdFrom: e.target.value })}
+                onValueChange={(v) =>
+                  // A date picked alone is that one day; picking one after the end moves the end along with it.
+                  set(
+                    v && (!filters.createdTo || v > filters.createdTo)
+                      ? { createdFrom: v, createdTo: v }
+                      : { createdFrom: v },
+                  )
+                }
               />
             </label>
             <label className="relative block">
               <span className="pointer-events-none absolute -top-2 left-2 bg-surface px-1 text-xs font-medium text-muted">
                 Added to
               </span>
-              <Input
-                type="date"
+              <DateInput
                 value={filters.createdTo}
-                onChange={(e) => set({ createdTo: e.target.value })}
+                onValueChange={(v) =>
+                  set(
+                    v && (!filters.createdFrom || v < filters.createdFrom)
+                      ? { createdFrom: v, createdTo: v }
+                      : { createdTo: v },
+                  )
+                }
               />
             </label>
             <Select

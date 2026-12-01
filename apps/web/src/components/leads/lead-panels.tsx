@@ -576,7 +576,10 @@ function shown(v: string | null): string | null {
   return v;
 }
 
-function describe(a: Activity): string {
+/** One line of plain words for an entry of a lead's history. Used by the history and by "leads worked on" in the reports. */
+export function describeActivity(
+  a: Pick<Activity, 'type' | 'field' | 'oldValue' | 'newValue' | 'remark'>,
+): string {
   switch (a.type) {
     case 'status_change':
       return `Status changed${a.oldValue ? ` from ${a.oldValue}` : ''}${a.newValue ? ` to ${a.newValue}` : ''}`;
@@ -679,7 +682,7 @@ export function Timeline({ lead }: { lead: LeadDetail }) {
                   <Icon className="h-4 w-4" aria-hidden />
                 </span>
                 <div className="min-w-0 pt-0.5">
-                  <p className="text-sm text-ink">{describe(a)}</p>
+                  <p className="text-sm text-ink">{describeActivity(a)}</p>
                   {a.type === 'status_change' && a.remark && (
                     <p className="mt-1 rounded-lg bg-canvas px-3 py-2 text-sm text-muted">
                       {a.remark}

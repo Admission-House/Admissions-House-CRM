@@ -108,13 +108,14 @@ function Sidebar({
   const { me, canAny } = useAuth();
   const path = usePathname();
   const params = useSearchParams();
-  const current = `${path}${params.get('queue') ? `?queue=${params.get('queue')}` : ''}`;
+  const inDump = params.get('assignedTo') === 'dump' && !params.get('queue');
+  const current = `${path}${params.get('queue') ? `?queue=${params.get('queue')}` : inDump ? '?assignedTo=dump' : ''}`;
   // Only one group is open at a time. What the person picked holds until they go to another page, then the group holding that page opens.
   const [pick, setPick] = useState<{ at: string; label: string | null } | null>(null);
   const picked = pick && pick.at === current ? pick : null;
   const phoneReady = usePhoneReady();
   const isActive = (href: string) =>
-    href.includes('?') ? current === href : path === href && !params.get('queue');
+    href.includes('?') ? current === href : path === href && !params.get('queue') && !inDump;
 
   return (
     <nav aria-label="Main" className="glass-brand flex h-full flex-col text-white">
