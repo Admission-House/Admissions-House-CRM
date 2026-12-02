@@ -93,36 +93,59 @@ export function DumpPanel({ version, onHandOut }: { version: number; onHandOut: 
             Nothing has been taken back or handed out yet.
           </p>
         ) : (
-          <div className="max-h-80 overflow-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="text-xs text-muted">
-                <tr>
-                  <th className="px-4 py-2 font-medium">When</th>
-                  <th className="px-4 py-2 font-medium">Who</th>
-                  <th className="px-4 py-2 font-medium">What</th>
-                  <th className="px-4 py-2 text-right font-medium">Leads</th>
-                  <th className="px-4 py-2 font-medium">From / to</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {log.map((l, i) => (
-                  <tr key={i}>
-                    <td className="whitespace-nowrap px-4 py-2 text-muted">{fmtDateTime(l.at)}</td>
-                    <td className="px-4 py-2 text-ink">{l.actorName ?? 'Someone'}</td>
-                    <td className="px-4 py-2">
-                      {l.action === 'take_back' ? 'Taken back' : 'Handed out'}
-                    </td>
-                    <td className="tabular px-4 py-2 text-right">{n(l.leads)}</td>
-                    <td className="px-4 py-2 text-muted">
-                      {l.people.length === 0
-                        ? '—'
-                        : l.people.map((p) => `${p.name} ${n(p.leads)}`).join(', ')}
-                    </td>
+          <>
+            {/* On a phone each entry is a small block, so nothing is cut off and nothing needs sideways scrolling. */}
+            <ul className="max-h-96 divide-y divide-line overflow-y-auto sm:hidden">
+              {log.map((l, i) => (
+                <li key={i} className="px-4 py-3 text-sm">
+                  <p className="font-medium text-ink">
+                    {l.action === 'take_back' ? 'Taken back' : 'Handed out'} · {n(l.leads)}{' '}
+                    {l.leads === 1 ? 'lead' : 'leads'}
+                  </p>
+                  <p className="text-xs text-muted">
+                    {l.actorName ?? 'Someone'} · {fmtDateTime(l.at)}
+                  </p>
+                  {l.people.length > 0 && (
+                    <p className="mt-1 break-words text-xs text-muted">
+                      {l.people.map((p) => `${p.name} ${n(p.leads)}`).join(', ')}
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <div className="hidden max-h-80 overflow-auto sm:block">
+              <table className="w-full text-left text-sm">
+                <thead className="text-xs text-muted">
+                  <tr>
+                    <th className="px-4 py-2 font-medium">When</th>
+                    <th className="px-4 py-2 font-medium">Who</th>
+                    <th className="px-4 py-2 font-medium">What</th>
+                    <th className="px-4 py-2 text-right font-medium">Leads</th>
+                    <th className="px-4 py-2 font-medium">From / to</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {log.map((l, i) => (
+                    <tr key={i}>
+                      <td className="whitespace-nowrap px-4 py-2 text-muted">
+                        {fmtDateTime(l.at)}
+                      </td>
+                      <td className="px-4 py-2 text-ink">{l.actorName ?? 'Someone'}</td>
+                      <td className="px-4 py-2">
+                        {l.action === 'take_back' ? 'Taken back' : 'Handed out'}
+                      </td>
+                      <td className="tabular px-4 py-2 text-right">{n(l.leads)}</td>
+                      <td className="px-4 py-2 text-muted">
+                        {l.people.length === 0
+                          ? '—'
+                          : l.people.map((p) => `${p.name} ${n(p.leads)}`).join(', ')}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
         <p className="px-4 pb-3 text-xs text-subtle">
           Leads imported straight into a Super Admin&apos;s name are in the dump but are not counted

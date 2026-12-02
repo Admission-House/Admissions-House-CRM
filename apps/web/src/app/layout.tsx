@@ -12,7 +12,14 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export const viewport: Viewport = { themeColor: '#063b39' };
+// minimumScale 1: an Android WebView (or browser) shrinks the whole page to fit when anything is briefly wider than the screen, and
+// keeps it shrunk, which leaves a blank strip down the right side. The page is built to fit the screen, so it is never shrunk below 1.
+export const viewport: Viewport = {
+  themeColor: '#063b39',
+  width: 'device-width',
+  initialScale: 1,
+  minimumScale: 1,
+};
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
