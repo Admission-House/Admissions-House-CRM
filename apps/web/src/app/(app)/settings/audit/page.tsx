@@ -2,7 +2,17 @@
 
 import { ChevronRight } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { Badge, Button, DateInput, Empty, Notice, Panel, Select, Spinner, cx } from '@/components/ui';
+import {
+  Badge,
+  Button,
+  DateInput,
+  Empty,
+  Notice,
+  Panel,
+  Select,
+  Spinner,
+  cx,
+} from '@/components/ui';
 import { api, errorText } from '@/lib/api';
 import { fmtDateTime } from '@/lib/format';
 import type { Page } from '@/lib/types';
@@ -120,8 +130,9 @@ export default function AuditPage() {
         A permanent record of sign-ins, role and user changes, attendance exceptions, salary edits
         and settings. Entries cannot be changed or deleted from the application.
       </p>
-      <div className="flex flex-wrap items-center gap-3 border-b border-line p-3">
-        <label className="flex items-center gap-2 text-sm text-muted">
+      {/* Two boxes side by side on a phone, so the date boxes and the pickers line up and none is cut off. */}
+      <div className="grid grid-cols-2 gap-3 border-b border-line p-3 sm:flex sm:flex-wrap sm:items-center">
+        <label className="flex flex-col gap-1 text-sm text-muted sm:flex-row sm:items-center sm:gap-2">
           From
           <DateInput
             value={from}
@@ -132,10 +143,10 @@ export default function AuditPage() {
                 reset();
               }
             }}
-            className="w-40"
+            className="w-full sm:w-40"
           />
         </label>
-        <label className="flex items-center gap-2 text-sm text-muted">
+        <label className="flex flex-col gap-1 text-sm text-muted sm:flex-row sm:items-center sm:gap-2">
           To
           <DateInput
             value={to}
@@ -147,7 +158,7 @@ export default function AuditPage() {
                 reset();
               }
             }}
-            className="w-40"
+            className="w-full sm:w-40"
           />
         </label>
         <Select
@@ -157,7 +168,7 @@ export default function AuditPage() {
             setActorId(e.target.value);
             reset();
           }}
-          className="w-52"
+          className="col-span-2 w-full sm:col-span-1 sm:w-52"
         >
           <option value="">Everyone</option>
           {people.data?.items.map((p) => (
@@ -173,7 +184,7 @@ export default function AuditPage() {
             setAction(e.target.value);
             reset();
           }}
-          className="w-60"
+          className="col-span-2 w-full sm:col-span-1 sm:w-60"
         >
           <option value="">Every kind of change</option>
           {groups.map((g) => (
@@ -218,19 +229,28 @@ export default function AuditPage() {
                       aria-hidden
                     />
                     <span className="min-w-0 flex-1">
-                      <span className="block text-sm font-medium text-ink">{label(e.action)}</span>
-                      <span className="block text-xs text-muted">
+                      <span className="block break-words text-sm font-medium text-ink">
+                        {label(e.action)}
+                      </span>
+                      <span className="block break-all text-xs text-muted">
                         {e.actor ? e.actor.name : 'The system'}
                         {e.ip ? ` · ${e.ip}` : ''}
                       </span>
+                      {/* On a phone the kind and the time sit under the text, not beside it where there is no room. */}
+                      <span className="mt-1.5 flex flex-wrap items-center gap-2 sm:hidden">
+                        <Badge>{e.entity.replace(/_/g, ' ')}</Badge>
+                        <span className="text-xs text-muted">{fmtDateTime(e.at)}</span>
+                      </span>
                     </span>
-                    <Badge>{e.entity.replace(/_/g, ' ')}</Badge>
-                    <span className="w-44 shrink-0 text-right text-xs text-muted">
+                    <span className="hidden sm:block">
+                      <Badge>{e.entity.replace(/_/g, ' ')}</Badge>
+                    </span>
+                    <span className="hidden w-44 shrink-0 text-right text-xs text-muted sm:block">
                       {fmtDateTime(e.at)}
                     </span>
                   </button>
                   {isOpen && (
-                    <div className="border-t border-line bg-head px-12 py-3 text-sm">
+                    <div className="border-t border-line bg-head px-4 py-3 text-sm sm:px-12">
                       {diff.length === 0 ? (
                         <p className="text-muted">
                           No before and after values were kept for this entry.
