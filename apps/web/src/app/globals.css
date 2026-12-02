@@ -53,6 +53,12 @@
     text-rendering: optimizeLegibility;
   }
   h1, h2, h3 { letter-spacing: -0.011em; }
+  /*
+    A grid with no column template, such as "grid gap-4 sm:grid-cols-2" on a phone, gets one column as wide as its widest content.
+    A chart or a long line wider than the screen then stretches the whole page sideways (seen in an Android WebView). One column
+    that can never grow past its container avoids that; any grid-cols-* class still wins over this.
+  */
+  .grid { grid-template-columns: minmax(0, 1fr); }
   .tabular { font-variant-numeric: tabular-nums; }
   :focus-visible { outline: 2px solid var(--color-teal-600); outline-offset: 2px; }
 }

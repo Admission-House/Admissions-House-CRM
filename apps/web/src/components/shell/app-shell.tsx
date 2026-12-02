@@ -28,6 +28,7 @@ import { NotificationBell } from './notifications';
 import { WinCelebration } from './win-celebration';
 import { NewVersionNotice } from './new-version';
 import { ActivityHeartbeat } from './activity-heartbeat';
+import { WidthDebug } from './width-debug';
 import { WorkStatus } from './work-status';
 
 const VERSION = process.env.NEXT_PUBLIC_APP_VERSION ?? '';
@@ -436,7 +437,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <UserMenu />
             </div>
           </header>
-          <main id="content" className="mx-auto w-full max-w-[1500px] flex-1 px-4 py-6 sm:px-8">
+          {/* overflow-x-clip: whatever is still wider than the screen is cut off instead of letting the page slide sideways. */}
+          <main
+            id="content"
+            className="mx-auto w-full max-w-[1500px] flex-1 overflow-x-clip px-4 py-6 sm:px-8"
+          >
             {allowed ? (
               children
             ) : (
@@ -459,6 +464,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </div>
             )}
           </main>
+          <Suspense>
+            <WidthDebug />
+          </Suspense>
           <footer className="glass-bar px-6 py-3 text-center text-xs text-muted">
             © {new Date().getFullYear()}{' '}
             <span className="font-semibold text-ink">{me.company.name}</span>
