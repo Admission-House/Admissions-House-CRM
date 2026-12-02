@@ -83,16 +83,15 @@ describe('assertPlacement', () => {
       ),
     ).toBe('BRANCH_REQUIRED');
   });
-  it('needs a counsellor to report to an Admin, not to another counsellor or a Super Admin', () => {
+  it('needs a counsellor to report to an Admin or a Super Admin, not to another counsellor', () => {
     expect(codeOf(() => assertPlacement(base({ managerId: null, managerRoleKey: null })))).toBe(
       'MANAGER_REQUIRED',
     );
     expect(codeOf(() => assertPlacement(base({ managerRoleKey: 'counsellor' })))).toBe(
       'MANAGER_INVALID',
     );
-    expect(codeOf(() => assertPlacement(base({ managerRoleKey: 'super_admin' })))).toBe(
-      'MANAGER_INVALID',
-    );
+    expect(codeOf(() => assertPlacement(base({ managerRoleKey: 'admin' })))).toBeUndefined();
+    expect(codeOf(() => assertPlacement(base({ managerRoleKey: 'super_admin' })))).toBeUndefined();
   });
   it('keeps a Super Admin at the top and without an office', () => {
     expect(

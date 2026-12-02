@@ -141,9 +141,11 @@ function UserForm({
       setForm((f) => ({ ...f, [k]: e.target.value }));
   const fe = (n: string) => error?.fieldErrors.find((f) => f.field === n)?.message;
   const role = roles.find((r) => r.id === form.roleId);
-  // The company's rules: a counsellor reports to an Admin, a Super Admin to nobody.
+  // The company's rules: a counsellor reports to an Admin or a Super Admin, a Super Admin to nobody.
   const choices = managers.filter(
-    (m) => m.id !== user?.id && (role?.key === 'counsellor' ? m.role.key === 'admin' : true),
+    (m) =>
+      m.id !== user?.id &&
+      (role?.key === 'counsellor' ? m.role.key === 'admin' || m.role.key === 'super_admin' : true),
   );
   const noManager = role?.key === 'super_admin';
 
@@ -234,7 +236,7 @@ function UserForm({
             error={fe('managerId')}
             hint={
               role?.key === 'counsellor' && choices.length === 0
-                ? 'Add an Admin first. A counsellor reports to an Admin.'
+                ? 'Add an Admin or a Super Admin first. A counsellor reports to one of them.'
                 : undefined
             }
           >
@@ -244,7 +246,9 @@ function UserForm({
               onChange={on('managerId')}
               disabled={noManager}
             >
-              <option value="">{role?.key === 'counsellor' ? 'Choose an Admin' : 'Nobody'}</option>
+              <option value="">
+                {role?.key === 'counsellor' ? 'Choose an Admin or Super Admin' : 'Nobody'}
+              </option>
               {choices.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name} ({m.role.name})

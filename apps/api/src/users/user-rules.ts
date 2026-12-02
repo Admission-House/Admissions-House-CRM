@@ -29,12 +29,12 @@ export function assertPlacement(p: PlacementInput): void {
     throw AppError.badRequest('MANAGER_INVALID', message, fields('managerId', message));
   }
   if (p.role.systemKey === 'counsellor') {
+    // A counsellor reports to an Admin or, in a company that has no Admin yet, to a Super Admin (who sees everyone anyway).
+    const message = 'A counsellor must report to an Admin or a Super Admin';
     if (!p.managerId) {
-      const message = 'A counsellor must report to an Admin';
       throw AppError.badRequest('MANAGER_REQUIRED', message, fields('managerId', message));
     }
-    if (p.managerRoleKey !== 'admin') {
-      const message = 'A counsellor must report to an Admin';
+    if (p.managerRoleKey !== 'admin' && p.managerRoleKey !== 'super_admin') {
       throw AppError.badRequest('MANAGER_INVALID', message, fields('managerId', message));
     }
   }

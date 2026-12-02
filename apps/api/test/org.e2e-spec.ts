@@ -333,6 +333,38 @@ describe('users', () => {
     expect(await auditCount('user.create')).toBeGreaterThanOrEqual(1);
   });
 
+  it('lets a counsellor report to a Super Admin, for a company that has no Admin yet', async () => {
+    const body = newCounsellor({ managerId: fx.user('super').id });
+    const res = await api.call('POST', '/users', sa, body);
+    expect(res.statusCode, res.body).toBe(201);
+    expect(res.json().user).toMatchObject({
+      role: { key: 'counsellor' },
+      manager: { name: 'super' },
+    });
+    // and they can sign in like any counsellor, from the office
+    const signedIn = await api.login(
+      {
+        tenant: fx.slug,
+        email: body.email,
+        password: res.json().temporaryPassword,
+        location: inOffice,
+      },
+      OFFICE_IP,
+    );
+    expect(signedIn.statusCode, signedIn.body).toBe(200);
+    // reporting to a Super Admin changes nothing else: a counsellor still needs an office
+    expect(
+      errorCode(
+        await api.call(
+          'POST',
+          '/users',
+          sa,
+          newCounsellor({ managerId: fx.user('super').id, branchId: null }),
+        ),
+      ),
+    ).toBe('BRANCH_REQUIRED');
+  });
+
   it.each([
     ['a counsellor without a manager', { managerId: null }, 'MANAGER_REQUIRED'],
     [
