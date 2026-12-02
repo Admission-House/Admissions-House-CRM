@@ -1,7 +1,7 @@
 'use client';
 
-import { Plus } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Badge,
   Button,
@@ -22,7 +22,7 @@ import { Modal } from '@/components/ui/modal';
 import type { Report } from '@/components/reports/report-view';
 import { api, ApiError, errorText, asApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { fmtDateTime, fmtMinutes, ymd } from '@/lib/format';
+import { addMonths, dayTotals, fmtDateTime, fmtMinutes, ymd } from '@/lib/format';
 import type { Page } from '@/lib/types';
 import { useApi } from '@/lib/use-api';
 
@@ -450,26 +450,70 @@ const CELL: Record<string, { label: string; cls: string }> = {
 };
 
 function DayMatrix() {
-  const [month, setMonth] = useState(ymd(new Date()).slice(0, 7));
+  const thisMonth = ymd(new Date()).slice(0, 7);
+  const [month, setMonth] = useState(thisMonth);
   const report = useApi<Report>(
     '/reports/attendance-days',
     useMemo(() => ({ month }), [month]),
   );
   const dayCols = report.data?.columns.filter((c) => /^d\d+$/.test(c.key)) ?? [];
+  // In this month, the column of today is marked and the sheet opens scrolled to it.
+  const todayKey = month === thisMonth ? `d${Number(ymd(new Date()).slice(8))}` : null;
+
+  const scroller = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(false); // more days to the right than fit: a soft edge says so
+  const checkMore = useCallback(() => {
+    const box = scroller.current;
+    if (box) setMore(box.scrollWidth - box.scrollLeft - box.clientWidth > 4);
+  }, []);
+  useEffect(() => {
+    const box = scroller.current;
+    if (!box || !report.data) return;
+    const today = box.querySelector<HTMLElement>('[data-today]');
+    if (today) {
+      const name = box.querySelector<HTMLElement>('thead th');
+      const left =
+        today.getBoundingClientRect().left - box.getBoundingClientRect().left + box.scrollLeft;
+      box.scrollLeft = Math.max(0, left - (name?.offsetWidth ?? 0) - 2 * today.offsetWidth);
+    } else {
+      box.scrollLeft = 0;
+    }
+    const frame = requestAnimationFrame(checkMore);
+    return () => cancelAnimationFrame(frame);
+  }, [report.data, month, checkMore]);
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <label className="flex items-center gap-2 text-sm text-muted">
-          Month
-          <Input
-            type="month"
-            value={month}
-            max={ymd(new Date()).slice(0, 7)}
-            onChange={(e) => e.target.value && setMonth(e.target.value)}
-            className="w-44"
-          />
-        </label>
+        <div className="flex items-center gap-2 text-sm text-muted">
+          <Button
+            variant="secondary"
+            size="sm"
+            aria-label="Previous month"
+            onClick={() => setMonth((m) => addMonths(m, -1))}
+          >
+            <ChevronLeft className="h-4 w-4" aria-hidden />
+          </Button>
+          <label className="flex items-center gap-2">
+            <span className="sr-only sm:not-sr-only">Month</span>
+            <Input
+              type="month"
+              value={month}
+              max={thisMonth}
+              onChange={(e) => e.target.value && setMonth(e.target.value)}
+              className="w-44"
+            />
+          </label>
+          <Button
+            variant="secondary"
+            size="sm"
+            aria-label="Next month"
+            disabled={month >= thisMonth}
+            onClick={() => setMonth((m) => addMonths(m, 1))}
+          >
+            <ChevronRight className="h-4 w-4" aria-hidden />
+          </Button>
+        </div>
         <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
           {Object.entries(CELL).map(([k, v]) => (
             <li key={k} className="flex items-center gap-1.5">
@@ -492,47 +536,83 @@ function DayMatrix() {
           <Empty title="No one to show">People who sign in from the office appear here.</Empty>
         </Card>
       ) : (
-        <Card className="overflow-x-auto">
-          <table className="w-full border-collapse text-sm">
-            <thead className="bg-head text-xs uppercase tracking-wide text-muted">
-              <tr>
-                <th className="sticky left-0 z-10 bg-head px-4 py-2.5 text-left font-semibold">
-                  Name
-                </th>
-                {dayCols.map((c) => (
-                  <th key={c.key} className="min-w-8 px-1 py-2.5 text-center font-semibold">
-                    {c.label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {report.data.rows.map((r) => (
-                <tr key={String(r.name)}>
-                  <td className="sticky left-0 z-10 whitespace-nowrap bg-surface px-4 py-2 font-medium">
-                    {r.name}
-                    <span className="ml-2 text-xs font-normal text-muted">{r.role}</span>
-                  </td>
-                  {dayCols.map((c) => {
-                    const v = String(r[c.key] ?? '');
+        <>
+          <p className="text-xs text-subtle sm:hidden">Swipe sideways to see every day.</p>
+          <Card className="relative overflow-hidden">
+            <div ref={scroller} onScroll={checkMore} className="overflow-x-auto">
+              <table className="w-full border-collapse text-sm">
+                <thead className="bg-head text-xs uppercase tracking-wide text-muted">
+                  <tr>
+                    <th className="sticky left-0 z-10 bg-head px-3 py-2.5 text-left font-semibold shadow-[1px_0_0_var(--color-line)] sm:px-4">
+                      Name
+                    </th>
+                    {dayCols.map((c) => (
+                      <th
+                        key={c.key}
+                        {...(c.key === todayKey && { 'data-today': true })}
+                        className={`min-w-8 px-1 py-2.5 text-center font-semibold ${c.key === todayKey ? 'bg-mint text-brand' : ''}`}
+                      >
+                        {c.label}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {report.data.rows.map((r) => {
+                    const t = dayTotals(r);
                     return (
-                      <td key={c.key} className="px-0.5 py-1.5 text-center">
-                        {v ? (
-                          <span
-                            title={CELL[v]?.label}
-                            className={`mx-auto grid h-7 w-7 place-items-center rounded text-xs font-bold ${CELL[v]?.cls ?? ''}`}
-                          >
-                            {v}
+                      <tr key={String(r.name)}>
+                        <td className="sticky left-0 z-10 bg-surface px-3 py-2 font-medium shadow-[1px_0_0_var(--color-line)] sm:whitespace-nowrap sm:px-4">
+                          <span className="block max-w-[8.5rem] leading-tight sm:inline sm:max-w-none">
+                            {r.name}
                           </span>
-                        ) : null}
-                      </td>
+                          <span className="block text-xs font-normal text-muted sm:ml-2 sm:inline">
+                            {r.role}
+                          </span>
+                          {/* A phone has no room for a column of totals, so they sit under the name. */}
+                          <span className="mt-0.5 block text-[11px] font-normal text-subtle sm:hidden">
+                            {[
+                              t.P > 0 && `P ${t.P}`,
+                              t.L > 0 && `L ${t.L}`,
+                              t.V > 0 && `V ${t.V}`,
+                              t.A > 0 && `A ${t.A}`,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ') || 'No days yet'}
+                          </span>
+                        </td>
+                        {dayCols.map((c) => {
+                          const v = String(r[c.key] ?? '');
+                          return (
+                            <td
+                              key={c.key}
+                              className={`px-0.5 py-1.5 text-center ${c.key === todayKey ? 'bg-mint-50' : ''}`}
+                            >
+                              {v ? (
+                                <span
+                                  title={CELL[v]?.label}
+                                  className={`mx-auto grid h-7 w-7 place-items-center rounded text-xs font-bold ${CELL[v]?.cls ?? ''}`}
+                                >
+                                  {v}
+                                </span>
+                              ) : null}
+                            </td>
+                          );
+                        })}
+                      </tr>
                     );
                   })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Card>
+                </tbody>
+              </table>
+            </div>
+            {more && (
+              <div
+                aria-hidden
+                className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-black/10 to-transparent sm:hidden"
+              />
+            )}
+          </Card>
+        </>
       )}
     </div>
   );

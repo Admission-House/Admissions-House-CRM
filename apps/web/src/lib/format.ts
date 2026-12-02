@@ -62,3 +62,29 @@ export const firstName = (name: string) => name.trim().split(/\s+/)[0] ?? '';
 
 /** A date as YYYY-MM-DD in the viewer's own time (what a date box holds). */
 export const ymd = (d: Date): string => d.toLocaleDateString('en-CA');
+
+/** A month (YYYY-MM) moved forward or back by whole months: ("2026-12", -1) is "2026-11", ("2026-01", -1) is "2025-12". */
+export function addMonths(month: string, by: number): string {
+  const [y, m] = month.split('-').map(Number) as [number, number];
+  const total = y * 12 + (m - 1) + by;
+  return `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, '0')}`;
+}
+
+/**
+ * How many days of each kind a person has in a month of the attendance sheet (cells "d1".."d31" hold P, L, V, O or A, or nothing for
+ * a day that has not come yet). Late counts as a day at work as well as a late day, so P and L are separate counts of the same kind
+ * of sheet cell, not added together here.
+ */
+export function dayTotals(row: Record<string, unknown>): {
+  P: number;
+  L: number;
+  V: number;
+  A: number;
+} {
+  const t = { P: 0, L: 0, V: 0, A: 0 };
+  for (const [key, value] of Object.entries(row)) {
+    if (!/^d\d+$/.test(key)) continue;
+    if (value === 'P' || value === 'L' || value === 'V' || value === 'A') t[value]++;
+  }
+  return t;
+}

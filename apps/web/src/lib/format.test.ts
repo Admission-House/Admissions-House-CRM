@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { firstName, fmtMinutes, greeting } from './format';
+import { addMonths, dayTotals, firstName, fmtMinutes, greeting } from './format';
 
 describe('fmtMinutes', () => {
   it('reads like a person would say it', () => {
@@ -32,5 +32,38 @@ describe('greeting', () => {
   it('greets a person by their first name', () => {
     expect(firstName('Riya Sharma')).toBe('Riya');
     expect(firstName('  Khushi  ')).toBe('Khushi');
+  });
+});
+
+describe('addMonths', () => {
+  it('moves a month forward and back, across the end of a year', () => {
+    expect(addMonths('2026-12', -1)).toBe('2026-11');
+    expect(addMonths('2026-01', -1)).toBe('2025-12');
+    expect(addMonths('2026-11', 1)).toBe('2026-12');
+    expect(addMonths('2026-12', 1)).toBe('2027-01');
+    expect(addMonths('2026-05', 0)).toBe('2026-05');
+    expect(addMonths('2026-03', -15)).toBe('2024-12');
+  });
+});
+
+describe('dayTotals', () => {
+  it('counts each kind of day in a row of the attendance sheet and ignores days that have not come', () => {
+    expect(
+      dayTotals({
+        name: 'Asha',
+        role: 'Counsellor',
+        d1: 'P',
+        d2: 'L',
+        d3: 'A',
+        d4: 'O',
+        d5: 'V',
+        d6: 'P',
+        d7: '',
+        d8: null,
+      }),
+    ).toEqual({ P: 2, L: 1, V: 1, A: 1 });
+  });
+  it('is all zero for a row with no days', () => {
+    expect(dayTotals({ name: 'Ravi' })).toEqual({ P: 0, L: 0, V: 0, A: 0 });
   });
 });
