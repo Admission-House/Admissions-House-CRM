@@ -2,6 +2,13 @@
   "name": "@ah/web",
   "version": "0.1.0",
   "private": true,
+  "browserslist": [
+    "chrome >= 90",
+    "safari >= 14",
+    "ios_saf >= 14",
+    "firefox >= 90",
+    "edge >= 90"
+  ],
   "scripts": {
     "dev": "next dev -p 3000",
     "build": "next build",
