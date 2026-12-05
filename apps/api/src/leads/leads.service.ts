@@ -37,6 +37,7 @@ import type {
   ChangeStatusDto,
   CreateLeadDto,
   ExportLeadsDto,
+  FilterValuesDto,
   ListLeadsDto,
   ListOrderColumn,
   UpdateLeadDto,
@@ -145,7 +146,15 @@ const columnCursor = z.object({ v: z.string().nullable(), i: z.string() });
 const COURSE_EXPR = sql`COALESCE((SELECT c.name FROM courses c WHERE c.id = l.interested_course_id),
                         NULLIF(CASE WHEN split_part(l.interest_note, ' | ', 1) ~ '^(Stream|City): ' THEN '' ELSE split_part(l.interest_note, ' | ', 1) END, ''))`;
 const REGION_EXPR = sql`COALESCE((SELECT loc.name FROM locations loc WHERE loc.id = l.interested_location_id),
-                        substring(l.interest_note from 'City: ([^|]+)'))`;
+                        NULLIF(split_part(split_part(l.interest_note, 'City: ', 2), '|', 1), ''))`;
+
+/** The Course and Region values as they are compared by the filters: trimmed, and null when there is nothing. */
+const FILTER_EXPR = {
+  course: sql`NULLIF(btrim(${COURSE_EXPR}), '')`,
+  region: sql`NULLIF(btrim(${REGION_EXPR}), '')`,
+};
+/** The most names one drop-down is given; typing narrows to the rest. */
+const FILTER_VALUES_SHOWN = 100;
 
 /** The value each sortable column is ordered by. Words are compared without regard to capitals. */
 const ORDER_KEYS: Record<ListOrderColumn, { key: RawBuilder<unknown>; type: 'text' | 'time' }> = {
@@ -293,6 +302,33 @@ export class LeadsService {
       return {
         items: page.items.map((r) => toListItem(r, showSource)),
         nextCursor: page.nextCursor,
+      };
+    });
+  }
+
+  /**
+   * The course or region names found on the leads this person may see, for the filter drop-downs. Taken from the leads
+   * themselves, not the master lists, so a name that only came in with an import can be picked too.
+   */
+  filterValues(auth: AuthContext, query: FilterValuesDto): Promise<{ items: string[]; more: boolean }> {
+    return this.db.withTenant(auth.tenantId, async (trx) => {
+      const expr = FILTER_EXPR[query.field];
+      // MATERIALIZED: the name is worked out once per lead, not again for every condition that looks at it.
+      const { rows } = await sql<{ value: string }>`
+        WITH v AS MATERIALIZED (
+          SELECT ${expr} AS value FROM leads l
+          WHERE l.deleted_at IS NULL ${andIf(leadVisibility(auth))}
+        ), names AS (
+          SELECT min(value) AS value FROM v WHERE value IS NOT NULL GROUP BY lower(value)
+        )
+        SELECT value FROM names
+        WHERE position('|' IN value) = 0
+          ${query.q ? sql`AND value ILIKE ${likePattern(query.q)}` : sql``}
+        ORDER BY lower(value)
+        LIMIT ${FILTER_VALUES_SHOWN + 1}`.execute(trx);
+      return {
+        items: rows.slice(0, FILTER_VALUES_SHOWN).map((r) => r.value),
+        more: rows.length > FILTER_VALUES_SHOWN,
       };
     });
   }
@@ -1341,6 +1377,13 @@ export class LeadsService {
     if (q.sourceId && canSeeSource(auth)) c.push(sql<SqlBool>`l.source_id = ${q.sourceId}::uuid`);
     if (q.intent) c.push(sql<SqlBool>`l.intent = ${q.intent}`);
     if (q.studyMode) c.push(sql<SqlBool>`l.study_mode = ${q.studyMode}`);
+    for (const field of ['course', 'region'] as const) {
+      const wanted = q[field];
+      if (wanted)
+        c.push(
+          sql<SqlBool>`lower(${FILTER_EXPR[field]}) IN (SELECT lower(v) FROM unnest(${wanted}::text[]) AS v)`,
+        );
+    }
     if (q.assignedTo === 'me') c.push(sql<SqlBool>`l.assigned_to = ${auth.userId}::uuid`);
     else if (q.assignedTo === 'unassigned') c.push(sql<SqlBool>`l.assigned_to IS NULL`);
     else if (q.assignedTo === 'dump') c.push(HELD_BY_SUPER_ADMIN);

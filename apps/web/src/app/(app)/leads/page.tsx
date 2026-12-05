@@ -20,6 +20,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AddLeadModal } from '@/components/leads/add-lead-modal';
+import { ChosenNames, NameFilter } from '@/components/leads/name-filter';
 import { DumpPanel } from '@/components/leads/dump-panel';
 import { HandOutModal } from '@/components/leads/hand-out-modal';
 import { TakeBackModal } from '@/components/leads/take-back-modal';
@@ -73,6 +74,8 @@ const FILTER_KEYS = [
   'assignedTo',
   'intent',
   'studyMode',
+  'course',
+  'region',
   'followup',
   'createdFrom',
   'createdTo',
@@ -577,6 +580,8 @@ function Leads() {
     'assignedTo',
     'intent',
     'studyMode',
+    'course',
+    'region',
     'followup',
     'createdFrom',
     'createdTo',
@@ -608,6 +613,7 @@ function Leads() {
     try {
       const { q, queue, statusId, sourceId, assignedTo, intent, studyMode, followup, since, junk } =
         filters;
+      const { course, region } = filters;
       await download('/leads/export', {
         q,
         queue: allOpen ? 'open' : queue,
@@ -616,6 +622,8 @@ function Leads() {
         assignedTo,
         intent,
         studyMode,
+        course,
+        region,
         followup,
         junk,
         ...dayRange(filters),
@@ -919,6 +927,18 @@ function Leads() {
                 </option>
               ))}
             </Select>
+            <NameFilter
+              field="course"
+              label="course"
+              value={filters.course}
+              onChange={(course) => set({ course })}
+            />
+            <NameFilter
+              field="region"
+              label="region"
+              value={filters.region}
+              onChange={(region) => set({ region })}
+            />
             <Select
               aria-label="Follow-up"
               value={filters.followup}
@@ -1001,6 +1021,11 @@ function Leads() {
             </Select>
           </div>
         )}
+        <ChosenNames
+          course={filters.course}
+          region={filters.region}
+          onChange={(patch) => set(patch)}
+        />
       </Card>
 
       {selected.size > 0 && (

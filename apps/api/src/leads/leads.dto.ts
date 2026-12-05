@@ -37,6 +37,30 @@ export const QUEUES = ['fresh', 'missed', 'followup', 'counselled', 'fee_paid', 
 
 // ---------------------------------------------------------------------- list
 
+/**
+ * Several course or region names in one parameter, separated by "|" (a name may hold a comma, never a "|": it is what
+ * divides the parts of an imported note).
+ */
+const names = z
+  .string()
+  .max(4000)
+  .transform((v) => [
+    ...new Set(
+      v
+        .split('|')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+  ])
+  .pipe(z.array(z.string()).min(1, 'Choose at least one').max(30, 'Choose at most 30'));
+
+/** The columns whose values can be picked in the filters. */
+export const filterValuesSchema = z.object({
+  field: z.enum(['course', 'region']),
+  q: z.string().trim().max(100).optional(),
+});
+export class FilterValuesDto extends createZodDto(filterValuesSchema) {}
+
 export const listLeadsSchema = pageQuerySchema.extend({
   q: z.string().trim().max(100).optional(),
   /** One queue, or "open": every lead not in the Closed queue (the "All leads" list, where a closed lead leaves the list). */
@@ -47,6 +71,10 @@ export const listLeadsSchema = pageQuerySchema.extend({
   assignedTo: z.union([z.uuid(), z.enum(['me', 'unassigned', 'dump'])]).optional(),
   intent: z.enum(['hot', 'warm', 'cold']).optional(),
   studyMode: z.enum(['online', 'regular']).optional(),
+  /** Leads whose Course column shows one of these names (capitals do not matter). */
+  course: names.optional(),
+  /** The same for the Region column. */
+  region: names.optional(),
   createdFrom: calendarDate.optional(),
   createdTo: calendarDate.optional(),
   /** Received at or after this moment: for "the last 3 hours" and the like, which a calendar date cannot say. */

@@ -25,6 +25,7 @@ import {
   ChangeStatusDto,
   CreateLeadDto,
   ExportLeadsDto,
+  FilterValuesDto,
   ListLeadsDto,
   NoteDto,
   HandOutDto,
@@ -73,6 +74,13 @@ export class LeadsController {
       .header('cache-control', 'private, no-store')
       .header('x-content-type-options', 'nosniff');
     return file.body;
+  }
+
+  /** The course or region names that can be picked in the list's filters. */
+  @RequirePermissions('lead.read')
+  @Get('filter-values')
+  filterValues(@CurrentAuth() auth: AuthContext, @Query() query: FilterValuesDto) {
+    return this.leads.filterValues(auth, query);
   }
 
   /** Counts for the queue tabs. */
