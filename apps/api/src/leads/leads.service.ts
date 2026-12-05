@@ -153,8 +153,8 @@ const FILTER_EXPR = {
   course: sql`NULLIF(btrim(${COURSE_EXPR}), '')`,
   region: sql`NULLIF(btrim(${REGION_EXPR}), '')`,
 };
-/** The most names one drop-down is given; typing narrows to the rest. */
-const FILTER_VALUES_SHOWN = 100;
+/** The most names one drop-down is given: well above the course list, so every course can be scrolled to. */
+const FILTER_VALUES_SHOWN = 1000;
 
 /** The value each sortable column is ordered by. Words are compared without regard to capitals. */
 const ORDER_KEYS: Record<ListOrderColumn, { key: RawBuilder<unknown>; type: 'text' | 'time' }> = {
@@ -307,8 +307,9 @@ export class LeadsService {
   }
 
   /**
-   * The course or region names found on the leads this person may see, for the filter drop-downs. Taken from the leads
-   * themselves, not the master lists, so a name that only came in with an import can be picked too.
+   * The names for the filter drop-downs. Courses: every course of the company's course list, whether or not a lead has it
+   * yet, and any other name found on the leads this person may see (what an import wrote). Regions: the names on those
+   * leads.
    */
   filterValues(auth: AuthContext, query: FilterValuesDto): Promise<{ items: string[]; more: boolean }> {
     return this.db.withTenant(auth.tenantId, async (trx) => {
@@ -318,6 +319,7 @@ export class LeadsService {
         WITH v AS MATERIALIZED (
           SELECT ${expr} AS value FROM leads l
           WHERE l.deleted_at IS NULL ${andIf(leadVisibility(auth))}
+          ${query.field === 'course' ? sql`UNION ALL SELECT btrim(name) FROM courses WHERE is_active` : sql``}
         ), names AS (
           SELECT min(value) AS value FROM v WHERE value IS NOT NULL GROUP BY lower(value)
         )

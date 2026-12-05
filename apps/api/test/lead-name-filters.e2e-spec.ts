@@ -94,6 +94,20 @@ describe('course and region filters', () => {
     expect((await api.call('GET', '/leads/filter-values?field=email', t.sa!)).statusCode).toBe(400);
   });
 
+  it('offers every course of the course list, also one no lead has, and not a switched-off one', async () => {
+    await owner.query(
+      `INSERT INTO courses (tenant_id, name, level, is_active) VALUES ($1, 'B.Com', 'UG', true), ($1, 'MCA', 'PG', true), ($1, 'Old Course', 'UG', false)`,
+      [fx.tenantId],
+    );
+    for (const token of [t.sa!, t.lc1!]) {
+      const res = await api.call('GET', '/leads/filter-values?field=course', token);
+      const names = (res.json().items as string[]).map((v) => v.toLowerCase());
+      expect(names).toContain('b.com');
+      expect(names).not.toContain('old course');
+      expect(names.filter((v) => v === 'mca')).toHaveLength(1);
+    }
+  });
+
   it('is in the export', async () => {
     const res = await api.call('GET', '/leads/export?course=MBA', t.sa!);
     expect(res.statusCode, res.body).toBe(200);
