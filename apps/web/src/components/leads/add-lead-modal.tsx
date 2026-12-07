@@ -10,6 +10,7 @@ import { SearchSelect, type SearchOption } from '@/components/ui/search-select';
 import { api, ApiError, asApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import type { Page, SourceOption, UserOption } from '@/lib/types';
+import { manualName, sameCollege } from '@/lib/university';
 
 interface CollegeItem {
   id: string;
@@ -52,6 +53,11 @@ export function AddLeadModal({
   const [place, setPlace] = useState<Place[]>([]);
   const [course, setCourse] = useState<SearchOption | null>(null);
   const [college, setCollege] = useState<SearchOption | null>(null);
+  /** A university typed by hand because it is not in the list; null while the list is being used. */
+  const [typedCollege, setTypedCollege] = useState<string | null>(null);
+  const [placeText, setPlaceText] = useState('');
+  /** The lead is saved but its university is not: say so instead of moving on. */
+  const [unsaved, setUnsaved] = useState<{ id: string; reason: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const on =
@@ -62,6 +68,7 @@ export function AddLeadModal({
   const fe = (n: string) => error?.fieldErrors.find((f) => f.field === n)?.message;
 
   const canRead = can('master.read');
+  const canAddCollege = can('master.manage') || can('master.create');
   // Both lists are searched on the server as the person types, so none is cut short however long it gets.
   const loadCourses = useCallback(
     async (q: string, signal: AbortSignal): Promise<SearchOption[]> => {
@@ -80,27 +87,60 @@ export function AddLeadModal({
   const loadColleges = useCallback(
     async (q: string, signal: AbortSignal): Promise<SearchOption[]> => {
       if (!canRead) return [];
-      const r = await api<Page<CollegeItem>>('/colleges', {
-        query: {
-          limit: 100,
-          ...(q && { q }),
-          courseId,
-          ...(courseId && { includeUnlisted: 'true' }),
-          locationId: placeId,
-          mode: form.studyMode || undefined,
-        },
-        signal,
-      });
-      return r.items.map((c) => ({
+      const find = (locationId?: string) =>
+        api<Page<CollegeItem>>('/colleges', {
+          query: {
+            limit: 100,
+            ...(q && { q }),
+            courseId,
+            ...(courseId && { includeUnlisted: 'true' }),
+            locationId,
+            mode: form.studyMode || undefined,
+          },
+          signal,
+        });
+      let { items } = await find(placeId);
+      // Nothing in the city searched in: show the matches elsewhere, marked as such, rather than an empty list.
+      const elsewhere = !!placeId && items.length === 0;
+      if (elsewhere) ({ items } = await find());
+      return items.map((c) => ({
         id: c.id,
         label: c.location ? `${c.name}, ${c.location.name}` : c.name,
+        ...(elsewhere && { note: c.location ? 'Other city' : 'City not set' }),
       }));
     },
     [canRead, courseId, placeId, form.studyMode],
   );
 
+  /**
+   * The id of the university typed by hand: the one in the list with that name, or else a new one. No city is
+   * given to a new one: where the student is searching is not necessarily where the university is.
+   */
+  async function collegeNamed(name: string): Promise<string> {
+    const r = await api<Page<CollegeItem>>('/colleges', {
+      query: { q: name.slice(0, 80), limit: 100 },
+    });
+    const found = sameCollege(r.items, name, placeId);
+    if (found) return found.id;
+    try {
+      const added = await api<{ id: string }>('/colleges', { method: 'POST', body: { name } });
+      return added.id;
+    } catch (err) {
+      const existing = err instanceof ApiError ? err.details?.existingId : undefined;
+      if (typeof existing === 'string') return existing;
+      throw err;
+    }
+  }
+
   async function submit(e: React.FormEvent, anyway = false) {
     e.preventDefault();
+    if (placeText && !place[0]) {
+      // The picker says which box; this says why nothing was saved.
+      const message = 'Choose the location from the list, or clear the box.';
+      setError(new ApiError(0, 'LOCATION_NOT_CHOSEN', message));
+      document.getElementById('l')?.focus();
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -126,17 +166,44 @@ export function AddLeadModal({
       if (anyway) body.allowUnavailable = true;
       const created = await api<{ id: string }>('/leads', { method: 'POST', body });
       // The university the student liked becomes the first recommendation. The lead is saved either way.
-      if (college && can('shortlist.manage'))
-        await api(`/leads/${created.id}/recommendations`, {
-          method: 'POST',
-          body: { collegeId: college.id },
-        }).catch(() => undefined);
+      const typed = manualName(typedCollege);
+      if ((college || typed) && can('shortlist.manage')) {
+        try {
+          const collegeId = typed ? await collegeNamed(typed) : college!.id;
+          await api(`/leads/${created.id}/recommendations`, {
+            method: 'POST',
+            body: { collegeId },
+          });
+        } catch (err) {
+          setUnsaved({
+            id: created.id,
+            reason: asApiError(err, 'Cannot reach the server.').message,
+          });
+          setBusy(false);
+          return;
+        }
+      }
       onCreated(created.id);
     } catch (err) {
       setError(asApiError(err, 'Cannot reach the server.'));
       setBusy(false);
     }
   }
+
+  if (unsaved)
+    return (
+      <Modal title="Add a lead" onClose={() => onCreated(unsaved.id)} width="max-w-2xl">
+        <Notice tone="bad">
+          The lead is saved, but the university was not added to it: {unsaved.reason}
+        </Notice>
+        <p className="mt-3 text-sm text-muted">
+          Open the lead and add the university from the Recommended tab.
+        </p>
+        <div className="mt-5 flex justify-end">
+          <Button onClick={() => onCreated(unsaved.id)}>Open the lead</Button>
+        </div>
+      </Modal>
+    );
 
   return (
     <Modal title="Add a lead" onClose={onClose} width="max-w-2xl">
@@ -242,18 +309,59 @@ export function AddLeadModal({
                 setPlace(p);
                 setCollege(null);
               }}
+              onPendingText={setPlaceText}
             />
           </Field>
-          <Field label="University" htmlFor="u" hint="Added to the lead as recommended">
-            <SearchSelect
-              id="u"
-              value={college}
-              onChange={setCollege}
-              load={loadColleges}
-              disabled={!can('shortlist.manage')}
-              placeholder="Type a university name"
-              emptyText="No university matches. You can add one later from the lead."
-            />
+          <Field
+            label="University"
+            htmlFor="u"
+            hint={
+              typedCollege === null
+                ? 'Added to the lead as recommended'
+                : 'A new name is saved to the university list, so it can be chosen next time'
+            }
+          >
+            {typedCollege === null ? (
+              <SearchSelect
+                id="u"
+                value={college}
+                onChange={setCollege}
+                load={loadColleges}
+                disabled={!can('shortlist.manage')}
+                placeholder="Type a university name"
+                emptyText="No university matches."
+                other={
+                  canAddCollege
+                    ? {
+                        label: '+ Others (type university name)',
+                        onChoose: (typed) => {
+                          setCollege(null);
+                          setTypedCollege(/^others?$/i.test(typed) ? '' : typed);
+                        },
+                      }
+                    : undefined
+                }
+              />
+            ) : (
+              <>
+                <Input
+                  id="u"
+                  value={typedCollege}
+                  onChange={(e) => setTypedCollege(e.target.value)}
+                  placeholder="University name"
+                  minLength={2}
+                  maxLength={150}
+                  autoFocus
+                />
+                <button
+                  type="button"
+                  className="mt-1 text-xs font-semibold text-brand underline"
+                  onClick={() => setTypedCollege(null)}
+                >
+                  Choose from the list instead
+                </button>
+              </>
+            )}
           </Field>
         </div>
 

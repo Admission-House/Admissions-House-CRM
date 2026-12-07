@@ -24,6 +24,7 @@ export function SearchSelect({
   placeholder = 'Type to search',
   emptyText = 'Nothing matches',
   disabled,
+  other,
 }: {
   id?: string;
   /** The chosen option, or null. */
@@ -37,6 +38,8 @@ export function SearchSelect({
   placeholder?: string;
   emptyText?: string;
   disabled?: boolean;
+  /** A last row that is always there, for something the list does not have. It is given what was typed. */
+  other?: { label: string; onChoose: (typed: string) => void };
 }) {
   const [text, setText] = useState('');
   const [open, setOpen] = useState(false);
@@ -88,11 +91,20 @@ export function SearchSelect({
     setOpen(false);
   };
 
+  const chooseOther = () => {
+    const typed = text.trim();
+    setText('');
+    setOpen(false);
+    other?.onChoose(typed);
+  };
+  // The extra row sits after the options, so the arrow keys reach it too.
+  const last = options.length - (other ? 0 : 1);
+
   function key(e: KeyboardEvent<HTMLInputElement>) {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       setOpen(true);
-      setActive((i) => Math.min(i + 1, options.length - 1));
+      setActive((i) => Math.min(i + 1, last));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       setActive((i) => Math.max(i - 1, 0));
@@ -100,6 +112,9 @@ export function SearchSelect({
       if (open && options[active]) {
         e.preventDefault();
         pick(options[active]);
+      } else if (open && other && !loading && active === options.length) {
+        e.preventDefault();
+        chooseOther();
       }
     } else if (e.key === 'Escape') {
       if (open) {
@@ -199,6 +214,27 @@ export function SearchSelect({
           ))}
           {options.length === 0 && (
             <li className="px-3 py-2 text-sm text-subtle">{loading ? 'Searching…' : emptyText}</li>
+          )}
+          {other && (
+            <li
+              id={`${listId}-${options.length}`}
+              role="option"
+              aria-selected={false}
+              className="sticky -bottom-1 border-t border-line bg-surface"
+            >
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onMouseEnter={() => setActive(options.length)}
+                onClick={chooseOther}
+                className={cx(
+                  'w-full px-3 py-2 text-left text-sm font-semibold text-brand',
+                  active === options.length && 'bg-head',
+                )}
+              >
+                {other.label}
+              </button>
+            </li>
           )}
         </ul>
       )}

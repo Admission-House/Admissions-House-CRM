@@ -27,6 +27,7 @@ export function LocationPicker({
   multiple,
   placeholder = 'Search a city or state',
   allow,
+  onPendingText,
 }: {
   id?: string;
   value: Place[];
@@ -35,10 +36,14 @@ export function LocationPicker({
   placeholder?: string;
   /** Limit the search to one kind of place. */
   allow?: 'state' | 'city';
+  /** What is typed but not chosen from the list ('' when nothing is), so a form can refuse to drop it silently. */
+  onPendingText?: (text: string) => void;
 }) {
   const [text, setText] = useState('');
   const [results, setResults] = useState<Place[]>([]);
   const [open, setOpen] = useState(false);
+  /** The search the results belong to. */
+  const [answered, setAnswered] = useState('');
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -47,7 +52,10 @@ export function LocationPicker({
     const ctl = new AbortController();
     const t = setTimeout(() => {
       api<Place[]>('/locations', { query: { q, limit: 12, type: allow }, signal: ctl.signal })
-        .then((r) => setResults(r.filter((p) => !value.some((v) => v.id === p.id))))
+        .then((r) => {
+          setResults(r.filter((p) => !value.some((v) => v.id === p.id)));
+          setAnswered(q);
+        })
         .catch(() => undefined);
     }, 200);
     return () => {
@@ -65,6 +73,7 @@ export function LocationPicker({
   const pick = (p: Place) => {
     onChange(multiple ? [...value, p] : [p]);
     setText('');
+    onPendingText?.('');
     setResults([]);
     setOpen(false);
   };
@@ -101,6 +110,7 @@ export function LocationPicker({
             value={text}
             onChange={(e) => {
               setText(e.target.value);
+              onPendingText?.(e.target.value.trim());
               setOpen(true);
             }}
             onFocus={() => setOpen(true)}
@@ -129,6 +139,16 @@ export function LocationPicker({
             </li>
           ))}
         </ul>
+      )}
+      {open && shown.length === 0 && text.trim().length >= 2 && answered === text.trim() && (
+        <p className="absolute z-30 mt-1 w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-subtle shadow-lg">
+          No city or state matches
+        </p>
+      )}
+      {!open && text.trim() !== '' && (multiple || value.length === 0) && (
+        <p className="mt-1 text-xs text-bad" role="alert">
+          Not selected. Choose from the list, or clear the box.
+        </p>
       )}
     </div>
   );
