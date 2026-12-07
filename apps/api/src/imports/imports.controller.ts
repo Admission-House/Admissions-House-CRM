@@ -29,8 +29,27 @@ const previewFields = z.object({ mapping: mappingField_ });
 const importFields = z
   .object({
     sourceId: z.uuid(),
-    assign: z.enum(['auto', 'none', 'user']).default('auto'),
+    assign: z.enum(['auto', 'none', 'user', 'users']).default('auto'),
     userId: z.uuid().optional(),
+    /** With assign=users: the people who share the leads, as a JSON list of ids. */
+    userIds: z.preprocess(
+      (v) => {
+        if (typeof v !== 'string') return v;
+        try {
+          return JSON.parse(v) as unknown;
+        } catch {
+          return v;
+        }
+      },
+      z
+        .array(z.uuid())
+        .min(1)
+        .max(100)
+        .refine((ids) => new Set(ids).size === ids.length, 'Name each person once')
+        .optional(),
+    ),
+    /** With assign=users: the leads already sent in earlier parts of the same file, so the turn carries on. */
+    turnStart: z.coerce.number().int().min(0).max(10_000_000).default(0),
     /** Every lead of the file is for online courses (or regular ones). Empty or left out: as the file says. */
     studyMode: z.preprocess(
       (v) => (v === '' ? undefined : v),
@@ -41,6 +60,10 @@ const importFields = z
   .refine((v) => (v.assign === 'user') === !!v.userId, {
     path: ['userId'],
     message: 'Give userId when assigning to one person, and only then',
+  })
+  .refine((v) => (v.assign === 'users') === !!v.userIds, {
+    path: ['userIds'],
+    message: 'Give userIds when assigning to selected people, and only then',
   });
 
 @ApiTags('lead import')
@@ -79,14 +102,19 @@ export class ImportsController {
     const { fields, file } = await this.read(req);
     const parsed = importFields.safeParse(fields);
     if (!parsed.success) throw new ZodValidationException(parsed.error);
-    const { sourceId, assign, userId, mapping, studyMode } = parsed.data;
+    const { sourceId, assign, userId, userIds, turnStart, mapping, studyMode } = parsed.data;
     reply.status(202);
     return this.imports.create(auth, {
       ...file,
       mapping,
       sourceId,
       studyMode,
-      assign: assign === 'user' ? { mode: 'user', userId: userId! } : { mode: assign },
+      assign:
+        assign === 'user'
+          ? { mode: 'user', userId: userId! }
+          : assign === 'users'
+            ? { mode: 'users', userIds: userIds!, turnStart }
+            : { mode: assign },
     });
   }
 

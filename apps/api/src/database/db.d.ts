@@ -413,6 +413,7 @@ export interface LeadGuardians {
 export interface LeadImportBatches {
   assign_mode: string;
   assign_to: string | null;
+  assign_to_many: string[] | null;
   assigned: Generated<Json>;
   attached_count: Generated<number>;
   created_at: Generated<Timestamp>;
@@ -432,6 +433,7 @@ export interface LeadImportBatches {
   started_at: Timestamp | null;
   status: Generated<string>;
   tenant_id: string;
+  turn_start: Generated<number>;
   updated_at: Generated<Timestamp>;
 }
 

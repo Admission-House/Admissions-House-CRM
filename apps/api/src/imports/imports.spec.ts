@@ -11,6 +11,7 @@ import {
   toRecords,
   validateRecords,
   withStudyMode,
+  nextInTurn,
 } from './import-rules.js';
 import { MAX_COLUMNS, MAX_ROWS, readTable } from './spreadsheet.js';
 
@@ -432,5 +433,31 @@ describe('detectMapping: the headings people really use', () => {
   });
   it('does not take State for the city', () => {
     expect(detectMapping(['Name', 'Phone', 'State']).mapping.city).toBeUndefined();
+  });
+});
+
+describe('nextInTurn: sharing an import among several people', () => {
+  const share = (ids: string[], rows: number, turnStart = 0) => {
+    const given: Record<string, number> = {};
+    const order: string[] = [];
+    for (let i = 0; i < rows; i++) {
+      const id = nextInTurn(ids, given, turnStart);
+      given[id] = (given[id] ?? 0) + 1;
+      order.push(id);
+    }
+    return { given, order };
+  };
+
+  it('goes round in the order chosen, and ends equal', () => {
+    expect(share(['a', 'b', 'c'], 4).order).toEqual(['a', 'b', 'c', 'a']);
+    expect(share(['a', 'b', 'c'], 234).given).toEqual({ a: 78, b: 78, c: 78 });
+  });
+
+  it('begins where the earlier part of the file stopped', () => {
+    expect(share(['a', 'b', 'c'], 3, 5).order).toEqual(['c', 'a', 'b']);
+  });
+
+  it('shares what is left among the others when someone drops out', () => {
+    expect(nextInTurn(['a', 'c'], { a: 3, b: 3, c: 2 }, 0)).toBe('c');
   });
 });

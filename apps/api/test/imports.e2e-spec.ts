@@ -293,6 +293,51 @@ describe('importing leads', () => {
     expect(trail).toContain('assignment:Assigned to lc1');
   });
 
+  it('shares the new leads equally among the people chosen, and a repeat uses up no turn', async () => {
+    await setPolicy('attach');
+    const ids = [fx.user('lc1').id, fx.user('lc2').id];
+    const old = phone();
+    await runImport(t.admin!, file(csv('Name,Phone', `Old,${old}`)), { assign: 'none' });
+    const [a, b, c, d] = [phone(), phone(), phone(), phone()];
+    const data = csv('Name,Phone', `A,${a}`, `Old again,${old}`, `B,${b}`, `C,${c}`, `D,${d}`);
+    const done = await runImport(t.admin!, file(data), {
+      assign: 'users',
+      userIds: JSON.stringify(ids),
+    });
+    expect(done.assign.mode).toBe('users');
+    expect(done.totals).toMatchObject({ created: 4, attached: 1, failed: 0 });
+    expect(done.assigned).toEqual({ [ids[0]!]: 2, [ids[1]!]: 2 });
+    expect((await leadByPhone(a)).assigned_to).toBe(ids[0]);
+    expect((await leadByPhone(b)).assigned_to).toBe(ids[1]);
+  });
+
+  it('carries the turn on from an earlier part of the same file', async () => {
+    const ids = [fx.user('lc1').id, fx.user('lc2').id];
+    const a = phone();
+    await runImport(t.admin!, file(csv('Name,Phone', `Next part,${a}`)), {
+      assign: 'users',
+      userIds: JSON.stringify(ids),
+      turnStart: '3',
+    });
+    expect((await leadByPhone(a)).assigned_to).toBe(ids[1]);
+  });
+
+  it('refuses a list of people that is empty, repeated, unknown or sent with another choice', async () => {
+    const lc1 = fx.user('lc1').id;
+    const send = (fields: Record<string, string>) =>
+      start(t.admin!, file(csv('Name,Phone', `A,${phone()}`)), fields);
+    for (const fields of <Record<string, string>[]>[
+      { assign: 'users' },
+      { assign: 'users', userIds: '[]' },
+      { assign: 'users', userIds: 'not json' },
+      { assign: 'users', userIds: JSON.stringify([lc1, lc1]) },
+      { assign: 'auto', userIds: JSON.stringify([lc1]) },
+    ])
+      expect(errorCode(await send(fields))).toBe('VALIDATION_FAILED');
+    const stranger = JSON.stringify([lc1, '0197f000-0000-7000-8000-000000000000']);
+    expect(errorCode(await send({ assign: 'users', userIds: stranger }))).toBe('ASSIGNEE_INVALID');
+  });
+
   it('sends one summary instead of a notification for every lead', async () => {
     const rows = Array.from({ length: 6 }, (_v, i) => `Bulk ${i},${phone()}`);
     const done = await runImport(t.admin!, file(csv('Name,Phone', ...rows)), {

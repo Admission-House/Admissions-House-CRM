@@ -271,3 +271,17 @@ export function repeatsInFile(valid: readonly ValidRow[]): number {
   }
   return repeats;
 }
+
+/**
+ * Who takes the next new lead when several people share an import: whoever has had the fewest from it. Among equals the
+ * turn goes in the order they were chosen, beginning at `turnStart`. Rows that make no new lead use up no turn.
+ */
+export function nextInTurn(
+  userIds: readonly string[],
+  given: Readonly<Record<string, number>>,
+  turnStart: number,
+): string {
+  const from = turnStart % userIds.length;
+  const order = [...userIds.slice(from), ...userIds.slice(0, from)];
+  return order.reduce((best, id) => ((given[id] ?? 0) < (given[best] ?? 0) ? id : best));
+}

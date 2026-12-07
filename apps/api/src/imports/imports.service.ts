@@ -19,6 +19,7 @@ import {
   InvalidRow,
   leadHeaderRow,
   Mapping,
+  nextInTurn,
   repeatsInFile,
   toRecords,
   validateRecords,
@@ -37,7 +38,11 @@ const CRON_BUDGET_MS = 22_000;
 /** How many problem rows are kept on a batch. The count of all of them is always kept. */
 const MAX_STORED_ERRORS = 1000;
 
-export type AssignInput = { mode: 'auto' | 'none' } | { mode: 'user'; userId: string };
+export type AssignInput =
+  | { mode: 'auto' | 'none' }
+  | { mode: 'user'; userId: string }
+  /** The new leads are shared equally among these people; `turnStart` says who goes first. */
+  | { mode: 'users'; userIds: string[]; turnStart: number };
 
 export interface ImportInput {
   filename: string;
@@ -70,7 +75,7 @@ export interface BatchView {
   fileName: string;
   status: 'queued' | 'processing' | 'done' | 'cancelled';
   source: { id: string; name: string };
-  assign: { mode: 'auto' | 'none' | 'user'; user: { id: string; name: string } | null };
+  assign: { mode: AssignInput['mode']; user: { id: string; name: string } | null };
   totals: {
     rows: number;
     invalid: number;
@@ -93,7 +98,7 @@ interface BatchRow {
   status: BatchView['status'];
   source_id: string;
   source_name: string;
-  assign_mode: 'auto' | 'none' | 'user';
+  assign_mode: AssignInput['mode'];
   assign_to: string | null;
   assignee_name: string | null;
   rows_in_file: number;
@@ -250,6 +255,7 @@ export class ImportsService implements OnModuleInit {
 
     const id = await this.db.withTenant(auth.tenantId, async (trx) => {
       if (input.assign.mode === 'user') await this.assignees.ensure(trx, auth, input.assign.userId);
+      if (input.assign.mode === 'users') await this.ensureAll(trx, auth, input.assign.userIds);
       const row = await trx
         .insertInto('lead_import_batches')
         .values({
@@ -258,6 +264,8 @@ export class ImportsService implements OnModuleInit {
           file_name: fileName,
           assign_mode: input.assign.mode,
           assign_to: input.assign.mode === 'user' ? input.assign.userId : null,
+          assign_to_many: input.assign.mode === 'users' ? input.assign.userIds : null,
+          turn_start: input.assign.mode === 'users' ? input.assign.turnStart : 0,
           rows_in_file: records.length,
           invalid_count: invalid.length,
           rows: JSON.stringify(valid),
@@ -277,6 +285,29 @@ export class ImportsService implements OnModuleInit {
       ),
     );
     return this.get(auth, id);
+  }
+
+  /** Each chosen person must be able to take leads now, as for one person. Everyone who cannot is named at once. */
+  private async ensureAll(trx: Trx, auth: AuthContext, userIds: string[]): Promise<void> {
+    const refused: string[] = [];
+    for (const userId of userIds) {
+      try {
+        await this.assignees.ensure(trx, auth, userId);
+      } catch (err) {
+        if (!(err instanceof AppError)) throw err;
+        const person = await trx
+          .selectFrom('users')
+          .select('name')
+          .where('id', '=', userId)
+          .executeTakeFirst();
+        if (!person) throw err;
+        refused.push(`${person.name}: ${err.message}`);
+      }
+    }
+    if (refused.length > 0)
+      throw AppError.badRequest('ASSIGNEE_INVALID', refused.join(' '), [
+        { field: 'userIds', message: refused.join(' ') },
+      ]);
   }
 
   // ------------------------------------------------------------------ reads
@@ -394,8 +425,10 @@ export class ImportsService implements OnModuleInit {
       const { rows: locked } = await sql<{
         status: string;
         source_id: string;
-        assign_mode: 'auto' | 'none' | 'user';
+        assign_mode: AssignInput['mode'];
         assign_to: string | null;
+        assign_to_many: string[] | null;
+        turn_start: number;
         next_row: number;
         file_name: string;
         created_by: string;
@@ -404,7 +437,7 @@ export class ImportsService implements OnModuleInit {
         errors: unknown[];
         cnt: [number, number, number, number];
       }>`
-        SELECT status, source_id, assign_mode, assign_to, next_row, file_name, created_by, jsonb_array_length(rows) AS total, assigned, errors,
+        SELECT status, source_id, assign_mode, assign_to, assign_to_many, turn_start, next_row, file_name, created_by, jsonb_array_length(rows) AS total, assigned, errors,
                ARRAY[created_count, attached_count, rejected_count, failed_count] AS cnt
         FROM lead_import_batches WHERE id = ${batchId} AND status IN ('queued', 'processing') FOR UPDATE SKIP LOCKED`.execute(
         trx,
@@ -418,8 +451,8 @@ export class ImportsService implements OnModuleInit {
         trx,
       );
 
-      const choice: AssignChoice =
-        b.assign_mode === 'user' ? { mode: 'user', userId: b.assign_to! } : { mode: b.assign_mode };
+      // Someone deactivated since the import was queued drops out, and the others share what is left.
+      const sharing = b.assign_to_many ? await this.stillActive(trx, b.assign_to_many) : [];
       const [created, attached, rejected, failed] = b.cnt;
       const counts = { created, attached, rejected, failed };
       const assigned = { ...b.assigned };
@@ -427,6 +460,14 @@ export class ImportsService implements OnModuleInit {
 
       for (const { elem } of chunk) {
         await sql`SAVEPOINT import_row`.execute(trx);
+        const choice: AssignChoice =
+          b.assign_mode === 'users'
+            ? sharing.length > 0
+              ? { mode: 'user', userId: nextInTurn(sharing, assigned, b.turn_start) }
+              : { mode: 'none' }
+            : b.assign_mode === 'user'
+              ? { mode: 'user', userId: b.assign_to! }
+              : { mode: b.assign_mode };
         try {
           const res = await this.ingest.ingest(trx, {
             tenantId,
@@ -477,6 +518,18 @@ export class ImportsService implements OnModuleInit {
         await this.announce(trx, tenantId, batchId, b.file_name, b.created_by, counts, assigned);
       return !finished && chunk.length > 0;
     });
+  }
+
+  /** The chosen people who are still active, in the order they were chosen. */
+  private async stillActive(trx: Trx, userIds: string[]): Promise<string[]> {
+    const rows = await trx
+      .selectFrom('users')
+      .select('id')
+      .where('id', 'in', userIds)
+      .where('status', '=', 'active')
+      .execute();
+    const active = new Set(rows.map((r) => r.id));
+    return userIds.filter((id) => active.has(id));
   }
 
   /** One summary instead of a notification per lead. */

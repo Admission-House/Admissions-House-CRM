@@ -46,7 +46,7 @@ interface Batch {
   fileName: string;
   status: 'queued' | 'processing' | 'done' | 'cancelled';
   source: { id: string; name: string };
-  assign: { mode: 'auto' | 'none' | 'user'; user: { id: string; name: string } | null };
+  assign: { mode: 'auto' | 'none' | 'user' | 'users'; user: { id: string; name: string } | null };
   totals: {
     rows: number;
     invalid: number;
@@ -233,8 +233,8 @@ function ImportLeads({ onImported }: { onImported: () => void }) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [mapping, setMapping] = useState<Mapping>({});
   const [sourceId, setSourceId] = useState('');
-  const [assign, setAssign] = useState<'auto' | 'none' | 'user'>('auto');
-  const [userId, setUserId] = useState('');
+  const [assign, setAssign] = useState<'auto' | 'none' | 'users'>('auto');
+  const [userIds, setUserIds] = useState<string[]>([]);
   // '' = each lead keeps what the file says (a "Mode" column), otherwise the whole file is that kind of course.
   const [studyMode, setStudyMode] = useState<'' | 'online' | 'regular'>('');
   const [busy, setBusy] = useState(false);
@@ -307,17 +307,24 @@ function ImportLeads({ onImported }: { onImported: () => void }) {
           )
         : [file];
       let first: string | null = null;
+      // Leads in the parts already sent, so that the turn among the chosen people carries on across parts.
+      let turnStart = 0;
       for (const piece of pieces) {
         if (stopSending.current) break;
         const form = new FormData();
         form.set('file', piece);
         form.set('sourceId', sourceId);
         form.set('assign', assign);
-        if (assign === 'user') form.set('userId', userId);
+        if (assign === 'users') {
+          form.set('userIds', JSON.stringify(userIds));
+          form.set('turnStart', String(turnStart));
+        }
         if (studyMode) form.set('studyMode', studyMode);
         form.set('mapping', JSON.stringify(mapping));
         const res = await apiRaw('/leads/import', { method: 'POST', body: form });
-        const made = ((await res.json()) as Batch).id;
+        const batch = (await res.json()) as Batch;
+        const made = batch.id;
+        turnStart += batch.totals.toFile;
         first ??= made;
         ids.push(made);
         setSent((n) => n + 1);
@@ -372,7 +379,9 @@ function ImportLeads({ onImported }: { onImported: () => void }) {
     preview.missing.length === 0 &&
     preview.totals.valid > 0 &&
     !!sourceId &&
-    (assign !== 'user' || !!userId);
+    (assign !== 'users' || userIds.length > 0);
+  // For a big file only the first part has been checked, so the share is worked out from all its rows.
+  const toShare = preview ? (big ? big.rows : preview.totals.valid) : 0;
   return (
     <div className="space-y-4">
       <Panel title="1. Choose a file">
@@ -553,21 +562,65 @@ function ImportLeads({ onImported }: { onImported: () => void }) {
                   onChange={(e) => setAssign(e.target.value as typeof assign)}
                 >
                   <option value="auto">Counsellors automatically</option>
-                  <option value="user">One person</option>
+                  <option value="users">Selected people</option>
                   <option value="none">Nobody for now</option>
                 </Select>
               </Field>
-              {assign === 'user' && (
-                <Field label="Person" htmlFor="iu" required>
-                  <Select id="iu" value={userId} onChange={(e) => setUserId(e.target.value)}>
-                    <option value="">Choose a person</option>
-                    {people.data?.items.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} ({p.role.name})
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
+              {assign === 'users' && (
+                <fieldset className="sm:col-span-2">
+                  <legend className="mb-1.5 text-sm font-medium">
+                    People <span className="text-bad">*</span>
+                  </legend>
+                  {people.error ? (
+                    <Notice tone="bad">{people.error.message}</Notice>
+                  ) : !people.data ? (
+                    <Spinner />
+                  ) : (
+                    <div className="rounded-lg border border-line">
+                      <div className="flex items-center justify-between gap-3 border-b border-line px-3 py-2">
+                        <span className="text-sm text-muted">{userIds.length} selected</span>
+                        <span className="flex gap-2">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setUserIds(people.data!.items.map((p) => p.id))}
+                          >
+                            Select all
+                          </Button>
+                          <Button variant="secondary" size="sm" onClick={() => setUserIds([])}>
+                            Clear
+                          </Button>
+                        </span>
+                      </div>
+                      <ul className="max-h-64 space-y-1 overflow-y-auto px-3 py-2 text-sm">
+                        {people.data.items.map((p) => (
+                          <li key={p.id}>
+                            <label className="flex items-center gap-2 py-0.5">
+                              <input
+                                type="checkbox"
+                                checked={userIds.includes(p.id)}
+                                onChange={(e) =>
+                                  setUserIds((ids) =>
+                                    e.target.checked
+                                      ? [...ids, p.id]
+                                      : ids.filter((id) => id !== p.id),
+                                  )
+                                }
+                              />
+                              {p.name} ({p.role.name})
+                            </label>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {userIds.length > 1 && toShare > 0 && (
+                    <p className="mt-1.5 text-sm text-muted" role="status">
+                      New leads are shared equally: {toShare % userIds.length === 0 ? '' : 'about '}
+                      {Math.round(toShare / userIds.length).toLocaleString('en-IN')} each.
+                    </p>
+                  )}
+                </fieldset>
               )}
             </div>
             {busy && big && (
