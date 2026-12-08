@@ -16,7 +16,7 @@ import {
   Spinner,
   Tabs,
 } from '@/components/ui';
-import { api, apiRaw, download, errorText } from '@/lib/api';
+import { api, apiRaw, download, errorText, downloadLeads } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { fmtDateTime } from '@/lib/format';
 import { PART_ROWS, splitCsv } from '@/lib/split-csv';
@@ -719,7 +719,7 @@ function ExportLeads() {
     setBusy(format);
     setError(null);
     try {
-      await download('/leads/export', {
+      await downloadLeads({
         statusId: statusId || undefined,
         sourceId: sourceId || undefined,
         createdFrom: from || undefined,

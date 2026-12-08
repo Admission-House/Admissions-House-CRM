@@ -92,10 +92,17 @@ export const listLeadsSchema = pageQuerySchema.extend({
 });
 export class ListLeadsDto extends createZodDto(listLeadsSchema) {}
 
-/** The same filters as the list, and the file format. Paging does not apply: the file holds everything that matches. */
+/**
+ * The same filters as the list, and the file format. One file holds at most MAX_EXPORT_ROWS leads. A screen that sends
+ * `part` gets a larger selection as several files: part 1, then part 2 with `after` from the x-next-after header, and so on.
+ */
 export const exportLeadsSchema = listLeadsSchema
   .omit({ cursor: true, limit: true, sort: true })
-  .extend({ format: z.enum(['csv', 'xlsx']).default('csv') });
+  .extend({
+    format: z.enum(['csv', 'xlsx']).default('csv'),
+    part: z.coerce.number().int().min(1).max(1000).optional(),
+    after: z.uuid().optional(),
+  });
 export class ExportLeadsDto extends createZodDto(exportLeadsSchema) {}
 
 // -------------------------------------------------------------------- create

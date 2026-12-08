@@ -18,7 +18,7 @@ import { CopyButton } from '@/components/ui/copy-button';
 import { PartnerPanel } from '@/components/leads/partner-panel';
 import { ProfileTab } from '@/components/leads/profile-tab';
 import { VideoModal } from '@/components/leads/video-modal';
-import { LogCallModal, telHref } from '@/components/leads/log-call-modal';
+import { LogCallModal, recordDial, telHref } from '@/components/leads/log-call-modal';
 import { Avatar, Badge, Button, Card, Notice, Panel, Spinner, Tabs } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -216,7 +216,10 @@ function Workspace() {
             {can('call.place') && !phoneReady && (
               <a
                 href={telHref(l.phone)}
-                onClick={() => setLogging(true)}
+                onClick={() => {
+                  setLogging(true);
+                  recordDial(id).catch((e) => setCallMessage({ tone: 'bad', text: errorText(e) }));
+                }}
                 title="Opens your phone's dialer, then asks how the call went"
                 className="inline-flex h-9 items-center gap-2 rounded-md bg-brand px-3 text-sm font-medium text-white transition-colors hover:bg-brand-600"
               >

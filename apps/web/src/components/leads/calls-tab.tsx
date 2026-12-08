@@ -49,7 +49,7 @@ export const OUTCOME: Record<
   busy: { label: 'Busy', tone: 'warn' },
   failed: { label: 'Not reachable', tone: 'bad' },
   ringing: { label: 'Ringing', tone: 'info' },
-  requested: { label: 'Calling', tone: 'info' },
+  requested: { label: 'Dialled', tone: 'info' },
 };
 export const length = (s: number | null) => (s ? `${Math.floor(s / 60)}m ${s % 60}s` : '—');
 

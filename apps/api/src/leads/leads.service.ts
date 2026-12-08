@@ -311,7 +311,10 @@ export class LeadsService {
    * yet, and any other name found on the leads this person may see (what an import wrote). Regions: the names on those
    * leads.
    */
-  filterValues(auth: AuthContext, query: FilterValuesDto): Promise<{ items: string[]; more: boolean }> {
+  filterValues(
+    auth: AuthContext,
+    query: FilterValuesDto,
+  ): Promise<{ items: string[]; more: boolean }> {
     return this.db.withTenant(auth.tenantId, async (trx) => {
       const expr = FILTER_EXPR[query.field];
       // MATERIALIZED: the name is worked out once per lead, not again for every condition that looks at it.
@@ -335,15 +338,24 @@ export class LeadsService {
     });
   }
 
-  /** Every lead that matches the filters, as a file. Refused when it would be too large to open comfortably. */
+  /**
+   * Every lead that matches the filters, as a file. A selection too large for one file is cut into parts when the caller
+   * asks for parts (`part`), and refused otherwise, so that nobody takes a cut-off file for the whole list.
+   */
   exportFile(
     auth: AuthContext,
     query: ExportLeadsDto,
-  ): Promise<{ fileName: string; contentType: string; body: string | Buffer }> {
+  ): Promise<{ fileName: string; contentType: string; body: string | Buffer; nextAfter?: string }> {
     return this.db.withTenant(auth.tenantId, async (trx) => {
       const filters = this.filters(auth, { ...query, limit: 1, sort: 'newest' } as ListLeadsDto);
-      const { rows } = await sql<ExportRow>`
-        SELECT l.lead_no::text AS lead_no, l.name, l.primary_phone AS phone, l.email,
+      if (query.after) {
+        // Where the part before this one ended. A lead added meanwhile is newer, so no lead is repeated or skipped.
+        filters.push(
+          sql`(l.created_at, l.id) < (SELECT p.created_at, p.id FROM leads p WHERE p.id = ${query.after})`,
+        );
+      }
+      const { rows } = await sql<ExportRow & { id: string }>`
+        SELECT l.id, l.lead_no::text AS lead_no, l.name, l.primary_phone AS phone, l.email,
                (SELECT loc.name FROM locations loc WHERE loc.id = l.interested_location_id) AS city,
                (SELECT st.name FROM lead_profiles lp JOIN streams st ON st.id = lp.preferred_stream_id WHERE lp.lead_id = l.id) AS stream,
                (SELECT lp.preferred_level FROM lead_profiles lp WHERE lp.lead_id = l.id) AS level,
@@ -357,13 +369,15 @@ export class LeadsService {
         WHERE ${sql.join(filters, sql` AND `)}
         ORDER BY l.created_at DESC, l.id DESC
         LIMIT ${MAX_EXPORT_ROWS + 1}`.execute(trx);
-      if (rows.length > MAX_EXPORT_ROWS) {
+      const more = rows.length > MAX_EXPORT_ROWS;
+      if (more && !query.part) {
         throw new AppError(
           'EXPORT_TOO_LARGE',
           `More than ${MAX_EXPORT_ROWS.toLocaleString('en-IN')} leads match. Narrow the filters (for example a date range) and export in parts.`,
           422,
         );
       }
+      if (more) rows.length = MAX_EXPORT_ROWS;
       await this.audit.by(trx, auth, {
         action: 'lead.export',
         entity: 'lead',
@@ -373,14 +387,19 @@ export class LeadsService {
           filters: { ...query, format: undefined },
         },
       });
-      const stamp = new Date().toISOString().slice(0, 10);
+      const day = new Date().toISOString().slice(0, 10);
+      const part = query.part ?? 1;
+      const stamp = more || part > 1 ? `${day}-part-${part}` : day;
+      const nextAfter = more ? rows[rows.length - 1]!.id : undefined;
       return query.format === 'xlsx'
         ? {
+            nextAfter,
             fileName: `leads-${stamp}.xlsx`,
             contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             body: await toXlsx(rows),
           }
         : {
+            nextAfter,
             fileName: `leads-${stamp}.csv`,
             contentType: 'text/csv; charset=utf-8',
             body: toCsv(rows),

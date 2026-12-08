@@ -2,7 +2,7 @@ import writeXlsxFile from 'write-excel-file/node';
 import { CSV_BOM, csvRow } from '../common/csv.js';
 
 /** The most leads one file can hold. A larger selection must be narrowed with filters. */
-export const MAX_EXPORT_ROWS = 20_000;
+export const MAX_EXPORT_ROWS = 15_000;
 
 export interface ExportRow {
   lead_no: string;

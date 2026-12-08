@@ -28,6 +28,10 @@ const CHOICES: Record<Direction, { key: Outcome; label: string }[]> = {
 /** The number to dial from a phone: +91... so the dialer never guesses the country. */
 export const telHref = (phone: string) => `tel:+${phone.replace(/\D/g, '')}`;
 
+/** Counts the call the moment the Call button is pressed. The result can be written down afterwards. */
+export const recordDial = (leadId: string) =>
+  api(`/leads/${leadId}/calls/dial`, { method: 'POST', body: {} });
+
 /**
  * "How did the call go?" for a call made from the counsellor's own mobile. The CRM cannot see such a call, so the
  * counsellor writes the result down; it is then counted in Calls today, Missed calls, the Calls page and reports.
@@ -105,6 +109,9 @@ export function LogCallModal({
           </div>
           <a
             href={telHref(phone)}
+            onClick={() => {
+              recordDial(leadId).catch((e) => setError(errorText(e)));
+            }}
             className="inline-flex h-9 shrink-0 items-center gap-2 rounded-md bg-brand px-3 text-sm font-medium text-white hover:bg-brand-600"
           >
             <PhoneCall className="h-4 w-4" aria-hidden /> Dial

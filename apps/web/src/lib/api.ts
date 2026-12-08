@@ -173,7 +173,7 @@ export async function apiRaw(
 }
 
 /** Saves a file the API returned (a CSV, Excel sheet or PDF) through the browser's download. */
-export async function download(path: string, query?: RequestOptions['query']): Promise<void> {
+export async function download(path: string, query?: RequestOptions['query']): Promise<Headers> {
   const res = await apiRaw(path, { query });
   const name =
     /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? 'download';
@@ -183,6 +183,19 @@ export async function download(path: string, query?: RequestOptions['query']): P
   a.download = name;
   a.click();
   URL.revokeObjectURL(href);
+  return res.headers;
+}
+
+/** Downloads the lead list. A list too long for one file arrives as several files, one after the other. */
+export async function downloadLeads(query: RequestOptions['query']): Promise<number> {
+  let after: string | undefined;
+  let part = 0;
+  do {
+    part += 1;
+    const headers = await download('/leads/export', { ...query, part, after });
+    after = headers.get('x-next-after') ?? undefined;
+  } while (after);
+  return part;
 }
 
 /** The message to show for a failed request: the server's own words, or that it could not be reached. */

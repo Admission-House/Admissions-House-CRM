@@ -39,7 +39,7 @@ import {
   cx,
 } from '@/components/ui';
 import { MovableTh, useColumnOrder } from '@/components/ui/movable-columns';
-import { api, ApiError, download, errorText } from '@/lib/api';
+import { api, ApiError, errorText, downloadLeads } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { usePhoneReady } from '@/lib/use-phone';
 import { fmtDateTime, fmtPhone, fromNow } from '@/lib/format';
@@ -53,7 +53,7 @@ import type {
   UserOption,
 } from '@/lib/types';
 import { useApi } from '@/lib/use-api';
-import { LogCallModal, telHref } from '@/components/leads/log-call-modal';
+import { LogCallModal, recordDial, telHref } from '@/components/leads/log-call-modal';
 import { readListContext, saveListContext } from '@/lib/lead-list-context';
 
 const QUEUE_CHIPS = [
@@ -614,7 +614,7 @@ function Leads() {
       const { q, queue, statusId, sourceId, assignedTo, intent, studyMode, followup, since, junk } =
         filters;
       const { course, region } = filters;
-      await download('/leads/export', {
+      const files = await downloadLeads({
         q,
         queue: allOpen ? 'open' : queue,
         statusId,
@@ -630,6 +630,12 @@ function Leads() {
         ...(since && { createdAfter: sinceIso(since) }),
         format,
       });
+      if (files > 1) {
+        setNotice({
+          tone: 'ok',
+          text: `The list was downloaded as ${files} files. If you got only one, allow multiple downloads for this site in the browser and export again.`,
+        });
+      }
     } catch (e) {
       setNotice({ tone: 'bad', text: errorText(e, 'The export failed. Try again.') });
     } finally {
@@ -1176,7 +1182,12 @@ function Leads() {
                                         enabled: true,
                                         label: 'Call from mobile',
                                         href: telHref(l.phone),
-                                        onCall: () => setLogFor(l),
+                                        onCall: () => {
+                                          setLogFor(l);
+                                          recordDial(l.id).catch((e) =>
+                                            setNotice({ tone: 'bad', text: errorText(e) }),
+                                          );
+                                        },
                                       }
                               }
                               internet={can('video.host') && comm.data?.enabled === true}

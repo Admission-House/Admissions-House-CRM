@@ -62,6 +62,7 @@ const OUTCOME_WORDS: Record<string, string> = {
   failed: 'switched off or not reachable',
   missed: 'missed',
   ringing: 'ringing',
+  requested: 'dialled, result not entered',
 };
 
 /** "Outgoing call connected, 2 min 5 s", with the way it was recorded when it was not a provider call. */
@@ -74,7 +75,13 @@ export function callText(
   const talk =
     r.outcome === 'connected' && secs > 0 ? `, ${Math.floor(secs / 60)} min ${secs % 60} s` : '';
   const how =
-    r.via === 'manual' ? ' (written down by hand)' : r.via === 'app' ? ' (in the CRM)' : '';
+    r.via === 'manual'
+      ? r.outcome === 'requested'
+        ? ' (from own mobile)'
+        : ' (written down by hand)'
+      : r.via === 'app'
+        ? ' (in the CRM)'
+        : '';
   return `${who} call ${outcome}${talk}${how}`;
 }
 

@@ -21,6 +21,9 @@ import { TelephonySettingsService } from './telephony-settings.service.js';
 /** A call that has been asked for but not yet connected is not "in progress" forever. */
 const STALE_AFTER_SEC = 120;
 
+/** How long after the Call button its result can still be written onto that same call. */
+const DIAL_OPEN_SEC = 12 * 60 * 60;
+
 export interface CallView {
   id: string;
   direction: 'incoming' | 'outgoing';
@@ -105,6 +108,43 @@ export class CallsService {
   // ------------------------------------------------------- a call from the counsellor's own mobile
 
   /**
+   * The Call button was pressed for a call from the counsellor's own phone. It is counted at once, as dialled with no
+   * result; writing down the result (logManual) completes this same call. Pressing again within a minute is the same call.
+   */
+  dialled(auth: AuthContext, leadId: string): Promise<{ callId: string }> {
+    return this.db.withTenant(auth.tenantId, async (trx) => {
+      const lead = await this.access.get(trx, auth, leadId);
+      // Two presses arriving together must not both find nothing and count two calls.
+      await sql`SELECT pg_advisory_xact_lock(hashtext(${`dial:${auth.userId}:${lead.id}`}))`.execute(
+        trx,
+      );
+      const open = await this.openDial(trx, auth.userId, lead.id, 60);
+      if (open) return { callId: open };
+      const { rows } = await sql<{ id: string }>`
+        INSERT INTO calls (tenant_id, lead_id, user_id, direction, provider_call_id, counterparty, started_at, outcome, logged_by_hand)
+        VALUES (${auth.tenantId}, ${lead.id}, ${auth.userId}, 'outgoing', ${`manual-${randomUUID()}`}, ${lead.primary_phone},
+                clock_timestamp(), 'requested', true)
+        RETURNING id`.execute(trx);
+      return { callId: rows[0]!.id };
+    });
+  }
+
+  /** The newest call this person dialled for the lead, in the last `seconds`, whose result is not written down yet. */
+  private async openDial(
+    trx: Trx,
+    userId: string,
+    leadId: string,
+    seconds: number,
+  ): Promise<string | undefined> {
+    const { rows } = await sql<{ id: string }>`
+      SELECT id FROM calls
+      WHERE lead_id = ${leadId} AND user_id = ${userId} AND logged_by_hand AND outcome = 'requested'
+        AND started_at > clock_timestamp() - make_interval(secs => ${seconds})
+      ORDER BY started_at DESC LIMIT 1`.execute(trx);
+    return rows[0]?.id;
+  }
+
+  /**
    * Writes down a call made outside the CRM (from the counsellor's own phone), so it is counted like any other call:
    * Calls today, Missed calls today, the Calls page, the lead's Calls tab and the reports. It ends now and began
    * `minutes` ago. The lead's history gets a line too. Nothing is asked of a calling provider.
@@ -114,7 +154,19 @@ export class CallsService {
       const lead = await this.access.get(trx, auth, leadId);
       const customer = await this.numberFor(trx, lead.id, lead.primary_phone, dto.phone);
       const talkSec = dto.outcome === 'connected' ? (dto.minutes ?? 0) * 60 : null;
-      const { rows } = await sql<{ id: string }>`
+      // A call already counted by the Call button is completed, not counted a second time.
+      const dial =
+        dto.direction === 'outgoing'
+          ? await this.openDial(trx, auth.userId, lead.id, DIAL_OPEN_SEC)
+          : undefined;
+      const { rows } = dial
+        ? await sql<{ id: string }>`
+        UPDATE calls SET counterparty = ${customer}, outcome = ${dto.outcome}, duration_sec = ${talkSec},
+               answered_at = ${talkSec !== null ? sql`GREATEST(started_at, clock_timestamp() - make_interval(secs => ${talkSec}))` : null},
+               ended_at = clock_timestamp(), wrapped_up_at = clock_timestamp(), wrapped_up_by = ${auth.userId}
+        WHERE id = ${dial}
+        RETURNING id`.execute(trx)
+        : await sql<{ id: string }>`
         INSERT INTO calls (tenant_id, lead_id, user_id, direction, provider_call_id, counterparty, started_at, answered_at, ended_at,
                            duration_sec, outcome, logged_by_hand, wrapped_up_at, wrapped_up_by)
         VALUES (${auth.tenantId}, ${lead.id}, ${auth.userId}, ${dto.direction}, ${`manual-${randomUUID()}`}, ${customer},
@@ -181,7 +233,7 @@ export class CallsService {
 
       const customer = await this.numberFor(trx, lead.id, lead.primary_phone, input.phone);
       const { rows: busy } = await sql<{ id: string }>`
-        SELECT id FROM calls WHERE user_id = ${auth.userId} AND outcome IN ('requested', 'ringing')
+        SELECT id FROM calls WHERE user_id = ${auth.userId} AND outcome IN ('requested', 'ringing') AND NOT logged_by_hand
           AND started_at > now() - make_interval(secs => ${STALE_AFTER_SEC}) LIMIT 1`.execute(trx);
       if (busy[0])
         throw new AppError('CALL_IN_PROGRESS', 'You already have a call in progress', 409);

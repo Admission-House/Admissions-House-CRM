@@ -50,6 +50,14 @@ export class CallsController {
     return this.calls.place(auth, id, body);
   }
 
+  /** The Call button was pressed (own mobile): the call is counted now, its result may be written down after. */
+  @RequirePermissions('call.place', 'lead.read')
+  @Post('leads/:id/calls/dial')
+  @HttpCode(201)
+  dialled(@CurrentAuth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.calls.dialled(auth, id);
+  }
+
   /** A call made from the counsellor's own mobile, written down afterwards so it is counted. */
   @RequirePermissions('call.place', 'lead.read')
   @Post('leads/:id/calls/log')

@@ -129,6 +129,38 @@ describe('a call made from the counsellor own mobile, written down afterwards', 
     ).not.toBeNull();
   });
 
+  it('is counted when the Call button is pressed, and the result completes that same call', async () => {
+    const l = await newLead(t.lc1!, 'Mobile Dial Student');
+    const before = await today(t.lc1!);
+    const dial = () => api.call('POST', `/leads/${l.id}/calls/dial`, t.lc1!, {});
+    const first = await dial();
+    expect(first.statusCode, first.body).toBe(201);
+    expect((await dial()).json().callId).toBe(first.json().callId); // pressed twice, one call
+    expect((await today(t.lc1!)).total).toBe(before.total + 1);
+    expect(await callRow(first.json().callId)).toMatchObject({
+      logged_by_hand: true,
+      outcome: 'requested',
+      direction: 'outgoing',
+    });
+
+    const saved = await api.call('POST', `/leads/${l.id}/calls/log`, t.lc1!, {
+      direction: 'outgoing',
+      outcome: 'connected',
+      minutes: 2,
+    });
+    expect(saved.statusCode, saved.body).toBe(201);
+    expect(saved.json().callId).toBe(first.json().callId);
+    const after = await today(t.lc1!);
+    expect(after.total).toBe(before.total + 1);
+    expect(after.talkSec).toBe(before.talkSec + 120);
+
+    // The next press, after the result is in, is a new call.
+    expect((await dial()).json().callId).not.toBe(first.json().callId);
+    expect((await today(t.lc1!)).total).toBe(before.total + 2);
+
+    expect((await api.call('POST', `/leads/${l.id}/calls/dial`, t.lc2!, {})).statusCode).toBe(404);
+  });
+
   it('asks only for results that make sense, and only for leads the person can see', async () => {
     const l = await newLead(t.lc1!, 'Mobile Call Rules');
     const code = async (body: Record<string, unknown>, token = t.lc1!) =>

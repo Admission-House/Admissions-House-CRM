@@ -73,6 +73,7 @@ export class LeadsController {
       .header('content-disposition', `attachment; filename="${file.fileName}"`)
       .header('cache-control', 'private, no-store')
       .header('x-content-type-options', 'nosniff');
+    if (file.nextAfter) reply.header('x-next-after', file.nextAfter);
     return file.body;
   }
 
