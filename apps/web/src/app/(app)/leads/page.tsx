@@ -492,9 +492,10 @@ function Leads() {
   }, [typed, filters.q]);
 
   // The Follow-up queue is a list of calls to make: the one due soonest comes first, unless the person chose another order.
-  // "All" is the leads still being worked: a lead given a closed status leaves it and is found under Closed. A search,
-  // a chosen status or the junk-only filter still looks through every lead, closed ones too.
-  // The lead dump shows everything held there, closed leads too: it is a place to hand leads out from, not a work queue.
+  // "All" is every lead, closed ones too, so its count is the same as "in total" and the menu's "All leads"; Fresh,
+  // Missed, Follow-up, Counselled, Application fee paid and Closed are the parts it is made of.
+  // Only "take back every lead this list matches" leaves the closed leads out when no queue is chosen: closed leads are
+  // not work, so a take-back from All does not pull them from the counsellors (the lead dump does hold them).
   const allOpen =
     !filters.queue &&
     !filters.q &&
@@ -505,21 +506,21 @@ function Leads() {
     const { since, ...rest } = filters;
     return {
       ...Object.fromEntries(Object.entries({ ...rest, ...dayRange(filters) }).filter(([, v]) => v)),
-      ...(allOpen && { queue: 'open' }),
       ...(since && { createdAfter: sinceIso(since) }),
       ...(filters.queue === 'followup' && !filters.sort && { sort: 'followup' }),
       limit: PAGE_SIZE,
     };
-  }, [filters, allOpen]);
+  }, [filters]);
   // The same filters without paging or sorting, for "take back every lead this list matches".
   const takeBackFilter = useMemo(
     () =>
-      Object.fromEntries(
-        Object.entries(query)
+      Object.fromEntries([
+        ...Object.entries(query)
           .filter(([k]) => !['limit', 'sort', 'orderBy', 'dir', 'cursor'].includes(k))
           .map(([k, v]) => [k, String(v)]),
-      ),
-    [query],
+        ...(allOpen ? [['queue', 'open']] : []),
+      ]),
+    [query, allOpen],
   );
   const queryKey = JSON.stringify(query);
   const cursors = useMemo<(string | null)[]>(
@@ -593,13 +594,8 @@ function Leads() {
     'junk',
   ] as const;
   const activeFilters = advanced.filter((k) => filters[k]).length;
-  // "All" counts the leads not closed, as the list shows them.
-  const count = (key: string) =>
-    key === ''
-      ? queues.data
-        ? queues.data.total - (queues.data.queues.closed ?? 0)
-        : undefined
-      : queues.data?.queues[key];
+  // "All" counts every lead, as the list shows them; the other tabs add up to it.
+  const count = (key: string) => (key === '' ? queues.data?.total : queues.data?.queues[key]);
   const allSelected = items.length > 0 && items.every((l) => selected.has(l.id));
   // The box in the heading ticks or unticks this page only; leads ticked on other pages stay ticked.
   const selectPage = (on: boolean) =>
@@ -620,7 +616,7 @@ function Leads() {
       const { course, region } = filters;
       const files = await downloadLeads({
         q,
-        queue: allOpen ? 'open' : queue,
+        queue,
         statusId,
         sourceId,
         assignedTo,

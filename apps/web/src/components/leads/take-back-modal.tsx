@@ -145,7 +145,12 @@ export function TakeBackModal({
                         ? 'The 1 lead I ticked'
                         : `The ${ids.length.toLocaleString('en-IN')} leads I ticked`,
                     ],
-                    ['filter', 'Every lead the filters on this page match'],
+                    [
+                      'filter',
+                      filter.queue === 'open'
+                        ? 'Every open lead the filters on this page match (closed leads are not taken)'
+                        : 'Every lead the filters on this page match',
+                    ],
                   ] as const
                 ).map(([key, label]) => (
                   <label key={key} className="flex items-center gap-2 text-sm text-ink">
