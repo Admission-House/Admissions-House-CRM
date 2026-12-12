@@ -915,7 +915,11 @@ export class LeadsService {
     } else {
       c = this.filters(auth, { ...dto.filter!, limit: 1, sort: 'newest', dir: 'asc' });
     }
-    if (!includeMine) c.push(sql<SqlBool>`l.assigned_to IS DISTINCT FROM ${auth.userId}::uuid`);
+    // A lead held by any Super Admin is already in the dump; moving it between Super Admins is not a take-back from a
+    // counsellor, and would be counted as one.
+    // (An unassigned lead has a NULL owner, so the test is spelled to keep it.)
+    if (!includeMine)
+      c.push(sql<SqlBool>`(l.assigned_to IS NULL OR NOT (${HELD_BY_SUPER_ADMIN}))`);
     return sql.join(c, sql` AND `);
   }
 
@@ -1010,8 +1014,14 @@ export class LeadsService {
         open_online: string;
         open_regular: string;
         open_other: string;
+        online: string;
+        regular: string;
+        other: string;
       }>`
         SELECT count(*) AS total,
+               count(*) FILTER (WHERE l.study_mode = 'online') AS online,
+               count(*) FILTER (WHERE l.study_mode = 'regular') AS regular,
+               count(*) FILTER (WHERE l.study_mode IS NULL) AS other,
                count(*) FILTER (WHERE s.is_open) AS open,
                count(*) FILTER (WHERE NOT s.is_open) AS closed,
                count(*) FILTER (WHERE s.is_open AND l.study_mode = 'online') AS open_online,
@@ -1080,6 +1090,10 @@ export class LeadsService {
           openOnline: Number(h.open_online),
           openRegular: Number(h.open_regular),
           openOther: Number(h.open_other),
+          // Open and closed together, so the three add up to `total`.
+          online: Number(h.online),
+          regular: Number(h.regular),
+          other: Number(h.other),
         },
         takenBack: totals.takenBack,
         handedOut: totals.handedOut,

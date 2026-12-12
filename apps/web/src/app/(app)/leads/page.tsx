@@ -481,11 +481,15 @@ function Leads() {
       const word = typed.trim();
       if (word === '' || word.length >= 3 || /^\d+$/.test(word)) {
         set({ q: word });
-        setTyped(null);
       }
     }, 350);
     return () => clearTimeout(t);
   }, [typed, set]);
+  // The box keeps what was typed until the address has caught up with it; letting go earlier showed the old search
+  // text for a moment (a flicker) before the new one appeared.
+  useEffect(() => {
+    if (typed !== null && filters.q === typed.trim()) setTyped(null);
+  }, [typed, filters.q]);
 
   // The Follow-up queue is a list of calls to make: the one due soonest comes first, unless the person chose another order.
   // "All" is the leads still being worked: a lead given a closed status leaves it and is found under Closed. A search,

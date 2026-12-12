@@ -22,6 +22,9 @@ interface Summary {
     openOnline: number;
     openRegular: number;
     openOther: number;
+    online: number;
+    regular: number;
+    other: number;
   };
   takenBack: { today: number; allTime: number };
   handedOut: { today: number; allTime: number };
@@ -72,6 +75,9 @@ export function DumpPanel({ version, onHandOut }: { version: number; onHandOut: 
       <div className="grid gap-3 p-4 sm:grid-cols-3">
         <Tile title="In the dump now" big={n(inDump.total)}>
           {n(inDump.open)} open · {n(inDump.closed)} closed
+          <br />
+          All: {n(inDump.online)} online · {n(inDump.regular)} regular
+          {inDump.other > 0 && ` · ${n(inDump.other)} not set`}
           <br />
           Open: {n(inDump.openOnline)} online · {n(inDump.openRegular)} regular
           {inDump.openOther > 0 && ` · ${n(inDump.openOther)} not set`}

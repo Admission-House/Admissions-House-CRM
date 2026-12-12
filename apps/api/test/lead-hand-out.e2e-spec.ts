@@ -281,6 +281,10 @@ describe('the panel: what the dump holds and what moved', () => {
       openOnline: 2,
       openRegular: 1,
       openOther: 1,
+      // Open and closed together: these add up to the total.
+      online: 2,
+      regular: 1,
+      other: 2,
     });
   });
 
