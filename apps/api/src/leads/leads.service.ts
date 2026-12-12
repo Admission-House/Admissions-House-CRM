@@ -906,7 +906,12 @@ export class LeadsService {
    * are left out (taking back what is already yours moves nothing, and a run that finds them again would never finish),
    * unless `includeMine` is set, which is how the preview counts them.
    */
-  private takeBackWhere(auth: AuthContext, dto: TakeBackDto, includeMine = false) {
+  private takeBackWhere(
+    auth: AuthContext,
+    dto: TakeBackDto,
+    includeMine = false,
+    forChoosing = false,
+  ) {
     let c: ReturnType<typeof sql<SqlBool>>[];
     if (dto.leadIds) {
       c = [sql<SqlBool>`l.deleted_at IS NULL`, sql<SqlBool>`l.id = ANY(${dto.leadIds}::uuid[])`];
@@ -915,6 +920,9 @@ export class LeadsService {
     } else {
       c = this.filters(auth, { ...dto.filter!, limit: 1, sort: 'newest', dir: 'asc' });
     }
+    // Only from the people the Super Admin chose (the preview leaves this out, to list everyone to choose from).
+    if (dto.fromUserIds && !forChoosing)
+      c.push(sql<SqlBool>`l.assigned_to = ANY(${dto.fromUserIds}::uuid[])`);
     // A lead held by any Super Admin is already in the dump; moving it between Super Admins is not a take-back from a
     // counsellor, and would be counted as one.
     // (An unassigned lead has a NULL owner, so the test is spelled to keep it.)
@@ -929,12 +937,12 @@ export class LeadsService {
       const { rows } = await sql<{ id: string | null; name: string | null; n: string }>`
         SELECT l.assigned_to AS id, a.name, count(*) AS n
         ${FROM_LEADS}
-        WHERE ${this.takeBackWhere(auth, dto)}
+        WHERE ${this.takeBackWhere(auth, dto, false, true)}
         GROUP BY l.assigned_to, a.name
         ORDER BY count(*) DESC, a.name`.execute(trx);
       const mine = await sql<{ n: string }>`
         SELECT count(*) AS n ${FROM_LEADS}
-        WHERE ${this.takeBackWhere(auth, dto, true)} AND l.assigned_to = ${auth.userId}::uuid`.execute(
+        WHERE ${this.takeBackWhere(auth, dto, true, true)} AND l.assigned_to = ${auth.userId}::uuid`.execute(
         trx,
       );
       return {

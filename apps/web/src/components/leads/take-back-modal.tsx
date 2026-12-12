@@ -50,6 +50,9 @@ export function TakeBackModal({
 
   const body = mode === 'ticked' ? { leadIds: ids } : { filter };
   const bodyKey = JSON.stringify(body);
+  // The people left unticked in the list below; the choice belongs to the leads it was made for.
+  const [skipped, setSkipped] = useState<{ key: string; ids: string[] }>({ key: '', ids: [] });
+  const skip = skipped.key === bodyKey ? skipped.ids : [];
 
   // The count belongs to the choice it was made for: pick another choice and the old count is not shown while the new one loads.
   useEffect(() => {
@@ -67,7 +70,17 @@ export function TakeBackModal({
   const now = counted?.key === bodyKey ? counted : null;
   const preview = now?.preview ?? null;
   const error = runError ?? now?.error ?? null;
-  const sure = sureFor === bodyKey;
+  // Everyone ticked = no limit (unassigned leads come too); otherwise only the ticked people's leads.
+  const people = preview?.from ?? [];
+  const limited = skip.length > 0;
+  const chosen = people.filter((p) => !skip.includes(p.id));
+  const sureKey = `${bodyKey}|${skip.join(',')}`;
+  const sure = sureFor === sureKey;
+  const runBody = limited ? { ...body, fromUserIds: chosen.map((p) => p.id) } : body;
+
+  function toggle(id: string, on: boolean) {
+    setSkipped({ key: bodyKey, ids: on ? skip.filter((x) => x !== id) : [...skip, id] });
+  }
 
   async function run() {
     setBusy(true);
@@ -77,7 +90,7 @@ export function TakeBackModal({
     try {
       // Each call takes a few thousand; the answer says how many are left, so ask again until none are.
       for (let i = 0; i < 200; i++) {
-        const r = await api<Run>('/leads/take-back', { method: 'POST', body });
+        const r = await api<Run>('/leads/take-back', { method: 'POST', body: runBody });
         moved += r.moved;
         setProgress(moved);
         if (r.remaining === 0 || r.moved === 0) break;
@@ -94,7 +107,7 @@ export function TakeBackModal({
     }
   }
 
-  const total = preview?.total ?? 0;
+  const total = limited ? chosen.reduce((n, p) => n + p.leads, 0) : (preview?.total ?? 0);
   const needsSure = total > CONFIRM_ABOVE;
 
   return (
@@ -153,8 +166,8 @@ export function TakeBackModal({
             {preview && (
               <div className="rounded-xl border border-line p-4">
                 <p className="text-sm text-ink">
-                  <strong className="text-lg">{preview.total.toLocaleString('en-IN')}</strong>{' '}
-                  {preview.total === 1 ? 'lead' : 'leads'} will be taken back
+                  <strong className="text-lg">{total.toLocaleString('en-IN')}</strong>{' '}
+                  {total === 1 ? 'lead' : 'leads'} will be taken back
                   {preview.alreadyYours > 0 &&
                     ` (${preview.alreadyYours.toLocaleString('en-IN')} already in your name ${preview.alreadyYours === 1 ? 'is' : 'are'} left as ${preview.alreadyYours === 1 ? 'it is' : 'they are'})`}
                   .
@@ -163,12 +176,23 @@ export function TakeBackModal({
                   <ul className="mt-3 max-h-48 space-y-1 overflow-y-auto text-sm">
                     {preview.from.map((p) => (
                       <li key={p.id} className="flex justify-between gap-4 text-muted">
-                        <span className="text-ink">{p.name}</span>
+                        <label className="flex items-center gap-2 text-ink">
+                          <input
+                            type="checkbox"
+                            checked={!skip.includes(p.id)}
+                            disabled={busy}
+                            onChange={(e) => toggle(p.id, e.target.checked)}
+                          />
+                          {p.name}
+                        </label>
                         <span className="tabular">{p.leads.toLocaleString('en-IN')}</span>
                       </li>
                     ))}
                     {preview.unassigned > 0 && (
-                      <li className="flex justify-between gap-4 text-muted">
+                      <li
+                        className={`flex justify-between gap-4 text-muted ${limited ? 'line-through' : ''}`}
+                        title={limited ? 'Not taken when only some people are chosen' : undefined}
+                      >
                         <span>Not assigned to anyone</span>
                         <span className="tabular">
                           {preview.unassigned.toLocaleString('en-IN')}
@@ -187,9 +211,9 @@ export function TakeBackModal({
                   className="mt-0.5"
                   checked={sure}
                   disabled={busy}
-                  onChange={(e) => setSureFor(e.target.checked ? bodyKey : null)}
+                  onChange={(e) => setSureFor(e.target.checked ? sureKey : null)}
                 />
-                Yes, take back all {preview.total.toLocaleString('en-IN')} leads.
+                Yes, take back all {total.toLocaleString('en-IN')} leads.
               </label>
             )}
 

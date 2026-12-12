@@ -212,6 +212,13 @@ export const takeBackSchema = z
   .object({
     leadIds: leadIds.optional(),
     filter: takeBackFilterSchema.optional(),
+    /** Take back only from these people (left out: from everyone who holds a matching lead, unassigned leads too). */
+    fromUserIds: z
+      .array(z.uuid())
+      .min(1)
+      .max(200)
+      .transform((ids) => [...new Set(ids)])
+      .optional(),
   })
   .refine((v) => (v.leadIds === undefined) !== (v.filter === undefined), {
     message: 'Give either the leads that were ticked or the filters of the list, not both',
