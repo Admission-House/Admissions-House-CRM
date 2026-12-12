@@ -1137,7 +1137,8 @@ export class LeadsService {
   /** The dump's leads that can be handed out: open ones (a closed lead is not work), of the kind of course chosen. */
   private handOutWhere(auth: AuthContext, dto: HandOutDto) {
     const c = [sql<SqlBool>`l.deleted_at IS NULL`, HELD_BY_SUPER_ADMIN, sql<SqlBool>`s.is_open`];
-    if (dto.studyMode) c.push(sql<SqlBool>`l.study_mode = ${dto.studyMode}`);
+    if (dto.studyMode === 'none') c.push(sql<SqlBool>`l.study_mode IS NULL`);
+    else if (dto.studyMode) c.push(sql<SqlBool>`l.study_mode = ${dto.studyMode}`);
     const visible = leadVisibility(auth);
     if (visible) c.push(visible as never);
     return sql.join(c, sql` AND `);
@@ -1420,7 +1421,8 @@ export class LeadsService {
     if (q.statusId) c.push(sql<SqlBool>`l.status_id = ${q.statusId}::uuid`);
     if (q.sourceId && canSeeSource(auth)) c.push(sql<SqlBool>`l.source_id = ${q.sourceId}::uuid`);
     if (q.intent) c.push(sql<SqlBool>`l.intent = ${q.intent}`);
-    if (q.studyMode) c.push(sql<SqlBool>`l.study_mode = ${q.studyMode}`);
+    if (q.studyMode === 'none') c.push(sql<SqlBool>`l.study_mode IS NULL`);
+    else if (q.studyMode) c.push(sql<SqlBool>`l.study_mode = ${q.studyMode}`);
     for (const field of ['course', 'region'] as const) {
       const wanted = q[field];
       if (wanted)

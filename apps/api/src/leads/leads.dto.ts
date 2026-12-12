@@ -70,7 +70,8 @@ export const listLeadsSchema = pageQuerySchema.extend({
   /** A person, "me", "unassigned", or "dump": the leads held by a Super Admin (taken back, waiting to be handed out). */
   assignedTo: z.union([z.uuid(), z.enum(['me', 'unassigned', 'dump'])]).optional(),
   intent: z.enum(['hot', 'warm', 'cold']).optional(),
-  studyMode: z.enum(['online', 'regular']).optional(),
+  /** "none": the leads nobody said online or regular for. */
+  studyMode: z.enum(['online', 'regular', 'none']).optional(),
   /** Leads whose Course column shows one of these names (capitals do not matter). */
   course: names.optional(),
   /** The same for the Region column. */
@@ -232,7 +233,7 @@ export class TakeBackDto extends createZodDto(takeBackSchema) {}
  */
 export const handOutSchema = z.object({
   perPerson: z.number().int().min(1).max(500).default(100),
-  studyMode: z.enum(['online', 'regular']).optional(),
+  studyMode: z.enum(['online', 'regular', 'none']).optional(),
   userIds: z
     .array(z.uuid())
     .max(100)

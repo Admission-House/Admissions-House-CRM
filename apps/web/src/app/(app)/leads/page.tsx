@@ -782,6 +782,7 @@ function Leads() {
             ['', 'All'],
             ['online', 'Online courses'],
             ['regular', 'Regular'],
+            ['none', 'Not set'],
           ] as const
         ).map(([key, label]) => (
           <button
@@ -970,9 +971,10 @@ function Leads() {
               value={filters.studyMode}
               onChange={(e) => set({ studyMode: e.target.value })}
             >
-              <option value="">Online or regular</option>
+              <option value="">Any course type</option>
               <option value="online">Online</option>
               <option value="regular">Regular</option>
+              <option value="none">Not set</option>
             </Select>
             <label className="relative block">
               <span className="pointer-events-none absolute -top-2 left-2 bg-surface px-1 text-xs font-medium text-muted">

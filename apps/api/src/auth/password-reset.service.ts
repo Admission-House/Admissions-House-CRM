@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { sql } from 'kysely';
 import { AuditService } from '../audit/audit.service.js';
 import { AppError } from '../common/app-error.js';
@@ -30,7 +30,11 @@ const RESEND_AFTER_SEC = 120;
  */
 @Injectable()
 export class PasswordResetService {
+  private readonly logger = new Logger(PasswordResetService.name);
+  // Counted per email address, so one person trying again and again cannot lock out the others in the office, who share one
+  // internet connection (one IP). The per-IP count is only a wide backstop against a flood from one place.
   private readonly perAddress = new SlidingWindowLimiter(5, 15 * 60_000);
+  private readonly perIp = new SlidingWindowLimiter(60, 15 * 60_000);
   private readonly badLinks = new SlidingWindowLimiter(10, 15 * 60_000);
 
   constructor(
@@ -43,7 +47,7 @@ export class PasswordResetService {
   ) {}
 
   async request(input: { tenant: string; email: string }, ip: string): Promise<void> {
-    const wait = this.perAddress.hit(ip);
+    const wait = this.perIp.hit(ip) || this.perAddress.hit(input.email.trim().toLowerCase());
     if (wait)
       throw new AppError('RATE_LIMITED', 'Too many requests. Try again later.', 429, undefined, {
         'retry-after': String(wait),
@@ -57,7 +61,10 @@ export class PasswordResetService {
       this.db.unscoped(),
     );
     const tenant = tenants[0];
-    if (!tenant || tenant.status !== 'active') return;
+    if (!tenant || tenant.status !== 'active') {
+      this.logger.warn('password reset asked for a company that does not exist or is not active');
+      return;
+    }
 
     const mail = await this.db.withTenant(tenant.id, async (trx) => {
       const { rows } = await sql<{
@@ -68,12 +75,19 @@ export class PasswordResetService {
         trx,
       );
       const user = rows[0];
-      if (!user) return null;
+      if (!user) {
+        // The reply to the person is the same either way; the log says why no mail went.
+        this.logger.warn(`password reset: no active user with the address ${input.email}`);
+        return null;
+      }
       const { rows: recent } = await sql<{ id: string }>`
         SELECT id FROM password_reset_tokens WHERE user_id = ${user.id}::uuid AND created_at > now() - make_interval(secs => ${RESEND_AFTER_SEC}) LIMIT 1`.execute(
         trx,
       );
-      if (recent[0]) return null;
+      if (recent[0]) {
+        this.logger.warn(`password reset: mail to ${user.email} skipped, one was asked for less than ${RESEND_AFTER_SEC} seconds ago`);
+        return null;
+      }
 
       const secret = randomBytes(32).toString('base64url');
       await sql`

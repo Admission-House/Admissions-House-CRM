@@ -55,16 +55,22 @@ export class MailerService {
       return true;
     }
     try {
-      await this.transport.sendMail({
+      const sent = await this.transport.sendMail({
         from: this.env.MAIL_FROM,
         to: mail.to,
         subject: mail.subject,
         text: mail.text,
       });
-      return true;
+      const accepted = sent.accepted ?? [];
+      const rejected = sent.rejected ?? [];
+      // The mail server's own answer: which addresses it took and which it refused, so a mail that never arrived can be traced.
+      this.logger.log(
+        `email '${mail.subject}' to ${mail.to}: accepted ${accepted.length}, rejected ${rejected.length}${rejected.length ? ' (' + rejected.join(', ') + ')' : ''}`,
+      );
+      return accepted.length > 0;
     } catch (err) {
       this.logger.error(
-        `email to a user failed: ${err instanceof Error ? err.message : String(err)}`,
+        `email '${mail.subject}' to ${mail.to} failed: ${err instanceof Error ? err.message : String(err)}`,
       );
       return false;
     }

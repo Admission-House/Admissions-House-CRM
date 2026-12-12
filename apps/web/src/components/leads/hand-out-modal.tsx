@@ -46,7 +46,7 @@ export function HandOutModal({
   onDone: (handedOut: number) => void;
 }) {
   const [perPerson, setPerPerson] = useState('100');
-  const [studyMode, setStudyMode] = useState<'' | 'online' | 'regular'>('');
+  const [studyMode, setStudyMode] = useState<'' | 'online' | 'regular' | 'none'>('');
   const [unticked, setUnticked] = useState<{ key: string; ids: string[] }>({ key: '', ids: [] });
   const [busy, setBusy] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
@@ -167,6 +167,7 @@ export function HandOutModal({
                   <option value="">Online and regular</option>
                   <option value="online">Online courses only</option>
                   <option value="regular">Regular only</option>
+                  <option value="none">Not set only</option>
                 </Select>
               </Field>
             </div>

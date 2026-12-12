@@ -115,8 +115,10 @@ describe('asking for a reset link', () => {
     const ip = freshIp();
     const codes: number[] = [];
     for (let i = 0; i < 7; i++)
-      codes.push((await forgot({ tenant: fx.slug, email: `x${i}@test.example` }, ip)).statusCode);
+      codes.push((await forgot({ tenant: fx.slug, email: `same@test.example` }, ip)).statusCode);
     expect(codes).toEqual([202, 202, 202, 202, 202, 429, 429]);
+    // The office shares one internet connection: another person's request from the same IP is not held up.
+    expect((await forgot({ tenant: fx.slug, email: 'other@test.example' }, ip)).statusCode).toBe(202);
   });
 });
 
