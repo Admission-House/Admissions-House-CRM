@@ -176,7 +176,9 @@ export class CallEventsService {
     const lead = rows[0]!;
     assignedTo ??= lead.assigned_to;
 
-    if (lead.is_open && lead.queue !== 'missed') {
+    // A missed call moves a fresh or follow-up lead to Missed. A Counselled or fee-paid lead keeps its status: the call is
+    // still written in its history and the counsellor still hears of it.
+    if (lead.is_open && (lead.queue === 'fresh' || lead.queue === 'followup')) {
       const target = await sql<{ id: string; name: string }>`
         SELECT id, name FROM lead_statuses WHERE queue = 'missed' AND is_open AND is_active ORDER BY sort_order LIMIT 1`.execute(
         trx,

@@ -44,11 +44,12 @@ import type {
 } from './leads.dto.js';
 
 /**
- * The queue a lead is shown in. A lead that is still open and whose follow-up time has passed
- * belongs in Missed, whatever its status says; otherwise it sits in the queue of its status. Each
- * lead is in exactly one queue, so the counts add up.
+ * The queue a lead is shown in. A fresh or follow-up lead that is still open and whose follow-up time has passed
+ * belongs in Missed; otherwise it sits in the queue of its status. A Counselled or Application-fee-paid lead stays where
+ * the counsellor put it, even when its follow-up date has passed (the date shows in red on the list). Each lead is in
+ * exactly one queue, so the counts add up.
  */
-const EFFECTIVE_QUEUE = sql`CASE WHEN s.is_open AND l.next_followup_at < now() THEN 'missed' ELSE s.queue END`;
+const EFFECTIVE_QUEUE = sql`CASE WHEN s.is_open AND s.queue IN ('fresh', 'followup') AND l.next_followup_at < now() THEN 'missed' ELSE s.queue END`;
 
 /**
  * The lead dump: leads that sit in the name of a Super Admin. It is not a status and not a table. A lead taken back from
