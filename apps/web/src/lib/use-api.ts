@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, type RequestOptions, asApiError } from './api';
-import { topicsForPath } from './pulse-rules';
+import { liveGapMs, topicsForPath } from './pulse-rules';
 import { useRealtime, type Topic } from './realtime';
 
 export interface Loaded<T> {
@@ -40,7 +40,7 @@ export function useApi<T>(
       silent.current = true;
       setQuiet((n) => n + 1);
     },
-    5_000,
+    liveGapMs(path),
   );
   const [settled, setSettled] = useState<Settled<T>>({ key: '', data: null, error: null });
   const queryText = JSON.stringify(query ?? {});

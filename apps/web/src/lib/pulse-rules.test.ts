@@ -77,3 +77,17 @@ describe('topicsForPath', () => {
     expect(topicsForPath('/reports/tat')).toContain('calllog');
   });
 });
+
+describe('liveGapMs', () => {
+  it('lets a lead screen reload slowly, and every other screen at the normal pace', async () => {
+    const { liveGapMs } = await import('./pulse-rules');
+    const id = '01a207af-dbf0-7b81-ac1d-c0a3da2343c6';
+    expect(liveGapMs(`/leads/${id}`)).toBe(30_000);
+    expect(liveGapMs(`/leads/${id}/shortlists`)).toBe(30_000);
+    expect(liveGapMs(`/leads/${id}/calls`)).toBe(5_000);
+    expect(liveGapMs('/leads')).toBe(5_000);
+    expect(liveGapMs('/leads/queues')).toBe(5_000);
+    expect(liveGapMs('/lead-statuses')).toBe(5_000);
+    expect(liveGapMs(null)).toBe(5_000);
+  });
+});

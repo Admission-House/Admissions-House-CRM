@@ -644,7 +644,11 @@ function Leads() {
   }
 
   // Voice and video calls and meetings need the calling service to be set up; ask once, not for every row.
-  const comm = useApi<{ enabled: boolean }>(can('video.host') ? '/communications/status' : null);
+  const comm = useApi<{ enabled: boolean }>(
+    can('video.host') ? '/communications/status' : null,
+    undefined,
+    { live: false },
+  );
   const [meetingFor, setMeetingFor] = useState<CallMenuLead | null>(null);
   const [logFor, setLogFor] = useState<LeadListItem | null>(null);
 

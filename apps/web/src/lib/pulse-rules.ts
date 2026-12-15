@@ -69,3 +69,23 @@ export function topicsForPath(path: string | null): string[] {
   if (head === 'communications' || head === 'calls') return ['call', 'calllog'];
   return [];
 }
+
+/** The fewest milliseconds between two reloads of the same screen caused by a live hint. */
+const LIVE_GAP_MS = 5_000;
+/**
+ * Any change to any lead of the company (a note, a follow-up, a status) is one company-wide hint, so every open lead
+ * screen hears it. Each of them asks for the lead and the five lists under it again; on 15 Dec 2026 that made 75 leads
+ * load 517 times in 20 minutes and, with the database short of memory, helped bring the service down. A lead's own
+ * screen therefore reloads at most this often because of a hint (its own edits still reload it at once).
+ */
+const LEAD_SCREEN_GAP_MS = 30_000;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** How often a live hint may reload the screen that asked for `path`. */
+export function liveGapMs(path: string | null): number {
+  if (!path) return LIVE_GAP_MS;
+  const parts = path.split('?')[0]!.replace(/^\/+/, '').split('/');
+  // A lead's Calls tab follows a live call, so it keeps the normal pace.
+  if (parts[2] === 'calls') return LIVE_GAP_MS;
+  return parts[0] === 'leads' && UUID.test(parts[1] ?? '') ? LEAD_SCREEN_GAP_MS : LIVE_GAP_MS;
+}
