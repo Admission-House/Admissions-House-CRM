@@ -92,7 +92,7 @@ export async function configureApp(app: NestFastifyApplication, env: Env): Promi
   await app.register(cookie);
   // One file per request, no larger than the agreed limit; the server stops reading beyond it.
   await app.register(multipart, {
-    limits: { fileSize: env.MAX_UPLOAD_BYTES, files: 1, fields: 5, parts: 8, headerPairs: 40 },
+    limits: { fileSize: env.MAX_UPLOAD_BYTES, files: 1, fields: 12, parts: 16, headerPairs: 40 },
   });
   await app.register(helmet, { contentSecurityPolicy: !env.ENABLE_API_DOCS });
   app.enableCors({
