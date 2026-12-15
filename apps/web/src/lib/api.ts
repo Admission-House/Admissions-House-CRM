@@ -128,6 +128,8 @@ function url(path: string, query?: RequestOptions['query']): string {
   return `${BASE}${path}${s ? `?${s}` : ''}`;
 }
 
+const BUSY_RETRY_MS = [1500, 4000];
+
 export async function api<T = unknown>(path: string, opts: RequestOptions = {}): Promise<T> {
   const send = () =>
     fetch(url(path, opts.query), {
@@ -142,6 +144,16 @@ export async function api<T = unknown>(path: string, opts: RequestOptions = {}):
     });
 
   let res = await send();
+  // A read that met a busy server (502/503/504) is asked again twice, a little later: it often passes. Only reads, so
+  // nothing is ever saved twice. The live-update check has its own back-off and is left out, so a struggling server is
+  // not asked more often than before.
+  if ((opts.method ?? 'GET') === 'GET' && !path.startsWith('/realtime/pulse')) {
+    for (const wait of BUSY_RETRY_MS) {
+      if (![502, 503, 504].includes(res.status) || opts.signal?.aborted) break;
+      await new Promise((done) => setTimeout(done, wait + Math.random() * 500));
+      res = await send();
+    }
+  }
   if (res.status === 401 && !opts.anonymous) {
     if (await refreshSession()) res = await send();
     if (res.status === 401) {

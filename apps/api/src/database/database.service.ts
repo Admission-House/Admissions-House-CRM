@@ -22,7 +22,8 @@ export class DatabaseService implements OnModuleDestroy {
       max: env.DB_POOL_MAX,
       application_name: 'ah-api',
       connectionTimeoutMillis: env.DB_CONNECT_TIMEOUT_MS,
-      idleTimeoutMillis: 30_000,
+      // An idle connection is let go quickly: every open one is a process using memory in the database.
+      idleTimeoutMillis: 10_000,
       statement_timeout: env.DB_STATEMENT_TIMEOUT_MS,
       // A request that crashes mid-transaction must not hold locks for long.
       idle_in_transaction_session_timeout: 30_000,
