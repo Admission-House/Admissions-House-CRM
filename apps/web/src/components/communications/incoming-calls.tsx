@@ -39,11 +39,14 @@ export function IncomingCalls() {
 
   const reload = ringing.reload;
   useRealtime(['call'], reload, 500);
+  // While the server is failing (the database was out of memory on 15 Dec 2026), every open tab asking every 5 seconds
+  // made it worse; a failing check waits a minute before the next one.
+  const failing = ringing.error !== null;
   useEffect(() => {
     if (!allowed) return;
-    const id = setInterval(reload, live ? (POLLING ? 180_000 : 20_000) : 5_000);
+    const id = setInterval(reload, failing ? 60_000 : live ? (POLLING ? 180_000 : 20_000) : 5_000);
     return () => clearInterval(id);
-  }, [allowed, live, reload]);
+  }, [allowed, live, failing, reload]);
 
   // A desktop alert for a new ring, when the person has allowed them and the tab is not in front.
   useEffect(() => {
