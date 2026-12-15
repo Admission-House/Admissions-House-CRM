@@ -1,4 +1,6 @@
 import type { Env } from '../config/env.js';
+import { CGC_COURSES } from './cgc.data.js';
+import { IIFM_COURSES } from './iifm.data.js';
 import { UNIVERSAL_AI_LOCATIONS, UNIVERSAL_AI_PROGRAMS } from './universal-ai.data.js';
 
 export interface PartnerProgram {
@@ -16,8 +18,11 @@ export interface Partner {
   collegeId: string;
   source: string;
   programs: PartnerProgram[];
-  /** state -> cities, exactly as the college lists them. */
-  locations: Record<string, string[]>;
+  /**
+   * state -> cities, exactly as the college lists them. `null` when the college gave no list (it only shows a sample): the counsellor
+   * then types the state and city, and the college's own answer says if it does not accept them.
+   */
+  locations: Record<string, string[]> | null;
   /** Reads the secret key and address for this college from the settings. */
   credentials(env: Env): { secret: string | undefined; url: string };
 }
@@ -48,7 +53,41 @@ const UNIVERSAL_AI: Partner = {
   }),
 };
 
-export const PARTNERS: readonly Partner[] = [UNIVERSAL_AI];
+/** Courses of a college that takes only a course (no campus, no specialization): one program each, as the college lists them. */
+const plainPrograms = (courses: string[]): PartnerProgram[] =>
+  courses.map((course) => ({ campus: '', course, specializations: [] }));
+
+/** CGC University, Mohali, through NoPaperForms. Its document gives the address, college id, source and 179 course values, and no state or city list. */
+const CGC: Partner = {
+  key: 'cgc-university',
+  name: 'CGC University, Mohali',
+  defaultUrl: 'https://api.in4.nopaperforms.com/dataporting/6764/admissions',
+  collegeId: '6764',
+  source: 'admissions_house',
+  programs: plainPrograms(CGC_COURSES),
+  locations: null,
+  credentials: (env) => ({
+    secret: env.PARTNER_CGC_SECRET_KEY,
+    url: env.PARTNER_CGC_URL ?? 'https://api.in4.nopaperforms.com/dataporting/6764/admissions',
+  }),
+};
+
+/** Indian Institute of Forest Management, through NoPaperForms (the address and source in its document are the ones for the careers360 listing). */
+const IIFM: Partner = {
+  key: 'iifm',
+  name: 'Indian Institute of Forest Management',
+  defaultUrl: 'https://api.nopaperforms.com/dataporting/629/careers360',
+  collegeId: '629',
+  source: 'careers360',
+  programs: plainPrograms(IIFM_COURSES),
+  locations: null,
+  credentials: (env) => ({
+    secret: env.PARTNER_IIFM_SECRET_KEY,
+    url: env.PARTNER_IIFM_URL ?? 'https://api.nopaperforms.com/dataporting/629/careers360',
+  }),
+};
+
+export const PARTNERS: readonly Partner[] = [UNIVERSAL_AI, CGC, IIFM];
 
 export const partnerByKey = (key: string): Partner | undefined =>
   PARTNERS.find((p) => p.key === key);
@@ -76,11 +115,14 @@ export function checkChoices(
 ): { campus: string } | { field: keyof SendFields; message: string } {
   const program = partner.programs.find((p) => p.course === f.course);
   if (!program) return { field: 'course', message: `${partner.name} does not offer this course` };
-  if (!program.specializations.includes(f.specialization))
+  // A course with no specializations is sent as it is; whatever specialization was typed is not sent.
+  if (program.specializations.length > 0 && !program.specializations.includes(f.specialization))
     return {
       field: 'specialization',
       message: 'This specialization is not offered with the chosen course',
     };
+  // A college that gave no state and city list: any non-empty text is passed on (the form already insists on both).
+  if (partner.locations === null) return { campus: program.campus };
   const cities = partner.locations[f.state];
   if (!cities) return { field: 'state', message: `${partner.name} does not accept this state` };
   if (!cities.includes(f.city))
@@ -115,9 +157,10 @@ export function buildPayload(
     mobile: nationalMobile(lead.phone),
     state: f.state,
     city: f.city,
-    campus,
+    // Only what the college's document has: a college with plain courses is sent no campus and no specialization.
+    ...(campus ? { campus } : {}),
     course: f.course,
-    specialization: f.specialization,
+    ...(f.specialization ? { specialization: f.specialization } : {}),
     // The document leaves these to us ("as per the publisher"): the channel is this CRM, and the campaign is where the lead came from.
     medium: 'CRM',
     campaign: lead.sourceName,

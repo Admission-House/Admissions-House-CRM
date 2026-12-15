@@ -21,7 +21,8 @@ import {
 
 export const sendSchema = z.object({
   course: z.string().trim().min(1).max(200),
-  specialization: z.string().trim().min(1).max(200),
+  /** Empty for a college whose courses have no specializations. */
+  specialization: z.string().trim().max(200).default(''),
   state: z.string().trim().min(1).max(80),
   city: z.string().trim().min(1).max(120),
   /** The student has already been sent to this college; send again on purpose. */
@@ -38,6 +39,8 @@ export interface PartnerView {
   configured: boolean;
   programs: { campus: string; course: string; specializations: string[] }[];
   states: string[];
+  /** The college gave no state and city list: the form takes them as text. */
+  freeLocation: boolean;
 }
 
 export interface SubmissionView {
@@ -77,12 +80,13 @@ export class PartnersService {
       name: p.name,
       configured: !!p.credentials(this.env).secret,
       programs: p.programs,
-      states: Object.keys(p.locations),
+      states: p.locations ? Object.keys(p.locations) : [],
+      freeLocation: p.locations === null,
     }));
   }
 
   cities(key: string, state: string): string[] {
-    return this.partner(key).locations[state] ?? [];
+    return this.partner(key).locations?.[state] ?? [];
   }
 
   submissions(auth: AuthContext, leadId: string): Promise<SubmissionView[]> {
@@ -185,7 +189,7 @@ export class PartnersService {
     auth: AuthContext,
     leadId: string,
     key: string,
-    input: SendInput,
+    given: SendInput,
   ): Promise<SendResult> {
     const partner = this.partner(key);
     const { secret, url } = partner.credentials(this.env);
@@ -196,11 +200,16 @@ export class PartnersService {
         503,
       );
 
-    const checked = checkChoices(partner, input);
+    const checked = checkChoices(partner, given);
     if ('field' in checked)
       throw AppError.badRequest('INVALID_CHOICE', checked.message, [
         { field: checked.field, message: checked.message },
       ]);
+    // A course with no specializations is sent, kept and shown without one, whatever the form carried.
+    const input: SendInput = partner.programs.find((p) => p.course === given.course)!
+      .specializations.length
+      ? given
+      : { ...given, specialization: '' };
 
     const started = await this.db.withTenant(auth.tenantId, async (trx) => {
       await this.access.get(trx, auth, leadId, true);
@@ -289,8 +298,8 @@ export class PartnersService {
           userId: auth.userId,
           type: 'partner',
           field: partner.key,
-          newValue: `${input.course} (${input.specialization})`,
-          remark: `Sent to ${partner.name}: ${input.course}, ${input.specialization}. ${input.city}, ${input.state}.`,
+          newValue: input.specialization ? `${input.course} (${input.specialization})` : input.course,
+          remark: `Sent to ${partner.name}: ${input.course}${input.specialization ? `, ${input.specialization}` : ''}. ${input.city}, ${input.state}.`,
         });
       }
       await this.audit.by(trx, auth, {

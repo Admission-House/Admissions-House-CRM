@@ -158,6 +158,11 @@ const schema = z.object({
    */
   PARTNER_UAU_SECRET_KEY: z.string().min(8).optional(),
   PARTNER_UAU_URL: z.string().url().optional(),
+  /** The same for CGC University, Mohali and for the Indian Institute of Forest Management (each college gave its own key). */
+  PARTNER_CGC_SECRET_KEY: z.string().min(8).optional(),
+  PARTNER_CGC_URL: z.string().url().optional(),
+  PARTNER_IIFM_SECRET_KEY: z.string().min(8).optional(),
+  PARTNER_IIFM_URL: z.string().url().optional(),
   PARTNER_TIMEOUT_SEC: z.coerce.number().int().min(3).max(60).default(15),
   COLLEGE_API_URL: z.string().url().optional(),
   /** Agora project credentials for video counselling (console.agora.io). Leave empty to switch the feature off. */

@@ -20,10 +20,10 @@ describe("the college's own lists", () => {
   it('are loaded in full from its document', () => {
     expect(uau.programs.length).toBe(7);
     expect(uau.programs.flatMap((p) => p.specializations)).toHaveLength(18);
-    expect(Object.keys(uau.locations)).toHaveLength(37);
-    expect(Object.values(uau.locations).flat()).toHaveLength(7552);
+    expect(Object.keys(uau.locations!)).toHaveLength(37);
+    expect(Object.values(uau.locations!).flat()).toHaveLength(7552);
     for (const p of uau.programs) expect(p.specializations.length).toBeGreaterThan(0);
-    for (const [state, cities] of Object.entries(uau.locations))
+    for (const [state, cities] of Object.entries(uau.locations!))
       expect(cities.length, state).toBeGreaterThan(0);
   });
 
@@ -64,8 +64,8 @@ describe('nationalMobile', () => {
 
 describe('checkChoices', () => {
   it('accepts a course, a specialization of it, and a state with one of its cities, and returns the campus', () => {
-    const state = Object.keys(uau.locations)[0]!;
-    const city = uau.locations[state]![0]!;
+    const state = Object.keys(uau.locations!)[0]!;
+    const city = uau.locations![state]![0]!;
     expect(checkChoices(uau, { ...ok, state, city })).toEqual({ campus: 'PG' });
   });
   it('refuses a course the college does not offer', () => {
@@ -80,8 +80,8 @@ describe('checkChoices', () => {
     expect(checkChoices(uau, { ...ok, state: 'Atlantis', city: 'x' })).toMatchObject({
       field: 'state',
     });
-    const [first, second] = Object.keys(uau.locations);
-    const cityOfSecond = uau.locations[second!]![0]!;
+    const [first, second] = Object.keys(uau.locations!);
+    const cityOfSecond = uau.locations![second!]![0]!;
     expect(checkChoices(uau, { ...ok, state: first!, city: cityOfSecond })).toMatchObject({
       field: 'city',
     });
@@ -95,8 +95,8 @@ describe('buildPayload', () => {
     phone: '919876543210',
     sourceName: 'Google Ads',
   };
-  const state = Object.keys(uau.locations)[0]!;
-  const city = uau.locations[state]![0]!;
+  const state = Object.keys(uau.locations!)[0]!;
+  const city = uau.locations![state]![0]!;
   const payload = buildPayload(uau, 'SECRET-123456', lead, { ...ok, state, city }, 'PG');
 
   it('carries exactly the fields in the college document', () => {
@@ -163,5 +163,64 @@ describe('readAnswer', () => {
       message: 'The college did not accept it (HTTP 401)',
     });
     expect(readAnswer(500, 'oops')).toMatchObject({ ok: false });
+  });
+});
+
+describe('colleges that give plain courses and no state or city list', () => {
+  const cgc = partnerByKey('cgc-university')!;
+  const iifm = partnerByKey('iifm')!;
+  const choice = { course: 'BCA', specialization: '', state: 'Delhi', city: 'New Delhi' };
+
+  it('are loaded in full from the document', () => {
+    expect(cgc.programs).toHaveLength(179);
+    expect(new Set(cgc.programs.map((p) => p.course)).size).toBe(179);
+    expect(iifm.programs.map((p) => p.course)).toEqual([
+      'Post Graduate Diploma in Forestry Management',
+      'Post Graduate Diploma in Sustainability Management',
+    ]);
+    for (const p of [...cgc.programs, ...iifm.programs]) expect(p.specializations).toEqual([]);
+    expect(cgc.locations).toBeNull();
+    expect([cgc.collegeId, iifm.collegeId]).toEqual(['6764', '629']);
+  });
+
+  it('accept a listed course with any state and city, and refuse one that is not listed', () => {
+    expect(checkChoices(cgc, choice)).toEqual({ campus: '' });
+    expect(checkChoices(cgc, { ...choice, state: 'Punjab', city: 'Mohali' })).toEqual({ campus: '' });
+    expect(checkChoices(cgc, { ...choice, course: 'BCA (not a course)' })).toMatchObject({
+      field: 'course',
+    });
+    expect(checkChoices(iifm, { ...choice, course: 'BCA' })).toMatchObject({ field: 'course' });
+  });
+
+  it('send no campus and no specialization', () => {
+    const body = buildPayload(
+      cgc,
+      'secret-secret',
+      { name: 'Amit', email: 'a@b.co', phone: '919876543210', sourceName: 'Website' },
+      choice,
+      '',
+    );
+    expect(body).toEqual({
+      secret_key: 'secret-secret',
+      source: 'admissions_house',
+      college_id: '6764',
+      name: 'Amit',
+      email: 'a@b.co',
+      mobile: '9876543210',
+      state: 'Delhi',
+      city: 'New Delhi',
+      course: 'BCA',
+      medium: 'CRM',
+      campaign: 'Website',
+    });
+  });
+
+  it('read the key and address from their own settings', () => {
+    const env = { PARTNER_CGC_SECRET_KEY: 'abcdefgh' } as never;
+    expect(cgc.credentials(env)).toEqual({
+      secret: 'abcdefgh',
+      url: 'https://api.in4.nopaperforms.com/dataporting/6764/admissions',
+    });
+    expect(iifm.credentials({} as never).secret).toBeUndefined();
   });
 });
