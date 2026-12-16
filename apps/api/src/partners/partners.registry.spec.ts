@@ -219,7 +219,7 @@ describe('colleges that give plain courses and no state or city list', () => {
     const env = { PARTNER_CGC_SECRET_KEY: 'abcdefgh' } as never;
     expect(cgc.credentials(env)).toEqual({
       secret: 'abcdefgh',
-      url: 'https://api.in4.nopaperforms.com/dataporting/6764/admissions',
+      url: 'https://api.in4.nopaperforms.com/dataporting/6764/admissions_house',
     });
     expect(iifm.credentials({} as never).secret).toBeUndefined();
   });

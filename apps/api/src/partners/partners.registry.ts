@@ -61,14 +61,14 @@ const plainPrograms = (courses: string[]): PartnerProgram[] =>
 const CGC: Partner = {
   key: 'cgc-university',
   name: 'CGC University, Mohali',
-  defaultUrl: 'https://api.in4.nopaperforms.com/dataporting/6764/admissions',
+  defaultUrl: 'https://api.in4.nopaperforms.com/dataporting/6764/admissions_house',
   collegeId: '6764',
   source: 'admissions_house',
   programs: plainPrograms(CGC_COURSES),
   locations: null,
   credentials: (env) => ({
     secret: env.PARTNER_CGC_SECRET_KEY,
-    url: env.PARTNER_CGC_URL ?? 'https://api.in4.nopaperforms.com/dataporting/6764/admissions',
+    url: env.PARTNER_CGC_URL ?? 'https://api.in4.nopaperforms.com/dataporting/6764/admissions_house',
   }),
 };
 
