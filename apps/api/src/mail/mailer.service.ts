@@ -8,6 +8,8 @@ export interface Mail {
   to: string;
   subject: string;
   text: string;
+  /** Designed version of the same message; mail programs that cannot show it use `text`. */
+  html?: string;
 }
 
 /**
@@ -60,6 +62,7 @@ export class MailerService {
         to: mail.to,
         subject: mail.subject,
         text: mail.text,
+        html: mail.html,
       });
       const accepted = sent.accepted ?? [];
       const rejected = sent.rejected ?? [];

@@ -8,6 +8,7 @@ import { ENV } from '../config/config.module.js';
 import type { Env } from '../config/env.js';
 import { DatabaseService } from '../database/database.service.js';
 import { MailerService } from '../mail/mailer.service.js';
+import { actionMailHtml } from '../mail/template.js';
 import { AuthRepository } from './auth.repository.js';
 import { passwordProblem, PasswordService } from './password.service.js';
 
@@ -103,11 +104,23 @@ export class PasswordResetService {
         entityId: user.id,
         ip,
       });
-      const link = `${this.env.WEB_URL.replace(/\/$/, '')}/reset-password?token=${encodeURIComponent(`v1.${tenant.id}.${secret}`)}`;
+      const web = this.env.WEB_URL.replace(/\/$/, '');
+      const link = `${web}/reset-password?token=${encodeURIComponent(`v1.${tenant.id}.${secret}`)}`;
       return {
         to: user.email,
         subject: `Reset your ${tenant.name} CRM password`,
         text: `Hello ${user.name},\n\nSomeone asked to reset the password for your ${tenant.name} CRM account. Open this link to choose a new one:\n\n${link}\n\nThe link works once and expires in ${this.env.RESET_LINK_TTL_MIN} minutes. If you did not ask for this, ignore this email; your password has not changed.\n`,
+        html: actionMailHtml({
+          company: tenant.name,
+          // The picture is Admissions House's own, so other companies get their name in writing.
+          logoUrl: input.tenant === 'admissions-house' ? `${web}/brand/brand-logo-clear.png` : undefined,
+          title: 'Reset your password',
+          greeting: `Hello ${user.name},`,
+          message: `Someone asked to reset the password for your ${tenant.name} CRM account. Press the button to choose a new one.`,
+          buttonLabel: 'Reset password',
+          link,
+          note: `The link works once and expires in ${this.env.RESET_LINK_TTL_MIN} minutes. If you did not ask for this, ignore this email; your password has not changed.`,
+        }),
       };
     });
     // Sent after the answer is decided, so the reply does not take longer when an account exists.
