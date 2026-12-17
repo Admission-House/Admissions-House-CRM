@@ -163,6 +163,9 @@ const schema = z.object({
   PARTNER_CGC_URL: z.string().url().optional(),
   PARTNER_IIFM_SECRET_KEY: z.string().min(8).optional(),
   PARTNER_IIFM_URL: z.string().url().optional(),
+  /** Chandigarh University (LeadSquared): the token from its API document. The address is built in; the token is only here, never in the code. */
+  PARTNER_CU_TOKEN: z.string().min(8).optional(),
+  PARTNER_CU_URL: z.string().url().optional(),
   PARTNER_TIMEOUT_SEC: z.coerce.number().int().min(3).max(60).default(15),
   COLLEGE_API_URL: z.string().url().optional(),
   /** Agora project credentials for video counselling (console.agora.io). Leave empty to switch the feature off. */

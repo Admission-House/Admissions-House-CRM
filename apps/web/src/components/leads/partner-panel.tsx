@@ -18,6 +18,8 @@ interface Partner {
   states: string[];
   /** The college gave no state and city list: they are typed. */
   freeLocation?: boolean;
+  /** The college takes only name, email and mobile: no course, state or city. */
+  contactOnly?: boolean;
 }
 
 interface Submission {
@@ -87,8 +89,9 @@ export function PartnerPanel({ lead }: { lead: LeadDetail }) {
                           : r.state === 'failed'
                             ? 'Not accepted. '
                             : ''}
-                        {r.course}
-                        {r.specialization ? `, ${r.specialization}` : ''}.{' '}
+                        {r.course
+                          ? `${r.course}${r.specialization ? `, ${r.specialization}` : ''}. `
+                          : ''}
                         {fmtDateTime(r.createdAt)}
                         {r.submittedBy ? ` by ${r.submittedBy}` : ''}
                         {r.state === 'failed' && r.message ? ` (${r.message})` : ''}
@@ -212,11 +215,13 @@ function SendModal({
     ? program.specializations.length > 0
     : partner.programs.some((p) => p.specializations.length > 0);
   const free = !!partner.freeLocation;
+  const contactOnly = !!partner.contactOnly;
   const ready =
-    !!course &&
-    (!needsSpecialization || !!specialization) &&
-    !!state.trim() &&
-    !!city.trim() &&
+    (contactOnly ||
+      (!!course &&
+        (!needsSpecialization || !!specialization) &&
+        !!state.trim() &&
+        !!city.trim())) &&
     agreed &&
     !noEmail;
 
@@ -228,13 +233,15 @@ function SendModal({
         `/leads/${lead.id}/partners/${partner.key}/send`,
         {
           method: 'POST',
-          body: {
-            course,
-            specialization: needsSpecialization ? specialization : '',
-            state: state.trim(),
-            city: city.trim(),
-            ...(already && { resend: true }),
-          },
+          body: contactOnly
+            ? { ...(already && { resend: true }) }
+            : {
+                course,
+                specialization: needsSpecialization ? specialization : '',
+                state: state.trim(),
+                city: city.trim(),
+                ...(already && { resend: true }),
+              },
         },
       );
       if (r.ok) onSent();
@@ -267,104 +274,112 @@ function SendModal({
             for it.
           </Notice>
         )}
-        <Field label="Course" htmlFor="pc" required>
-          <Select
-            id="pc"
-            value={course}
-            onChange={(e) => {
-              setCourse(e.target.value);
-              setSpecialization('');
-            }}
-            required
-          >
-            <option value="">Choose a course</option>
-            {partner.programs.map((p) => (
-              <option key={p.course} value={p.course}>
-                {p.course}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        {needsSpecialization && (
-          <Field label="Specialization" htmlFor="ps" required>
-            <Select
-              id="ps"
-              value={specialization}
-              onChange={(e) => setSpecialization(e.target.value)}
-              disabled={!program}
-              required
-            >
-              <option value="">
-                {program ? 'Choose a specialization' : 'Choose a course first'}
-              </option>
-              {(program?.specializations ?? []).map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        )}
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Student's state" htmlFor="pst" required>
-            {free ? (
-              <Input
-                id="pst"
-                value={state}
-                onChange={(e) => setState(e.target.value)}
-                maxLength={80}
-                placeholder="For example Punjab"
-                required
-              />
-            ) : (
+        {!contactOnly && (
+          <>
+            <Field label="Course" htmlFor="pc" required>
               <Select
-                id="pst"
-                value={state}
+                id="pc"
+                value={course}
                 onChange={(e) => {
-                  setState(e.target.value);
-                  setCity('');
+                  setCourse(e.target.value);
+                  setSpecialization('');
                 }}
                 required
               >
-                <option value="">Choose a state</option>
-                {partner.states.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
+                <option value="">Choose a course</option>
+                {partner.programs.map((p) => (
+                  <option key={p.course} value={p.course}>
+                    {p.course}
                   </option>
                 ))}
               </Select>
-            )}
-          </Field>
-          <Field label="Student's city" htmlFor="pci" required>
-            {free ? (
-              <Input
-                id="pci"
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-                maxLength={120}
-                placeholder="For example Mohali"
-                required
-              />
-            ) : (
-              <Select
-                id="pci"
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-                disabled={!state || cities.loading}
-                required
-              >
-                <option value="">
-                  {!state ? 'Choose a state first' : cities.loading ? 'Loading…' : 'Choose a city'}
-                </option>
-                {(cities.data ?? []).map((c) => (
-                  <option key={c} value={c}>
-                    {c}
+            </Field>
+            {needsSpecialization && (
+              <Field label="Specialization" htmlFor="ps" required>
+                <Select
+                  id="ps"
+                  value={specialization}
+                  onChange={(e) => setSpecialization(e.target.value)}
+                  disabled={!program}
+                  required
+                >
+                  <option value="">
+                    {program ? 'Choose a specialization' : 'Choose a course first'}
                   </option>
-                ))}
-              </Select>
+                  {(program?.specializations ?? []).map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
             )}
-          </Field>
-        </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Student's state" htmlFor="pst" required>
+                {free ? (
+                  <Input
+                    id="pst"
+                    value={state}
+                    onChange={(e) => setState(e.target.value)}
+                    maxLength={80}
+                    placeholder="For example Punjab"
+                    required
+                  />
+                ) : (
+                  <Select
+                    id="pst"
+                    value={state}
+                    onChange={(e) => {
+                      setState(e.target.value);
+                      setCity('');
+                    }}
+                    required
+                  >
+                    <option value="">Choose a state</option>
+                    {partner.states.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </Field>
+              <Field label="Student's city" htmlFor="pci" required>
+                {free ? (
+                  <Input
+                    id="pci"
+                    value={city}
+                    onChange={(e) => setCity(e.target.value)}
+                    maxLength={120}
+                    placeholder="For example Mohali"
+                    required
+                  />
+                ) : (
+                  <Select
+                    id="pci"
+                    value={city}
+                    onChange={(e) => setCity(e.target.value)}
+                    disabled={!state || cities.loading}
+                    required
+                  >
+                    <option value="">
+                      {!state
+                        ? 'Choose a state first'
+                        : cities.loading
+                          ? 'Loading…'
+                          : 'Choose a city'}
+                    </option>
+                    {(cities.data ?? []).map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </Field>
+            </div>
+          </>
+        )}
         <div className="rounded-md bg-head px-3 py-2 text-xs text-muted">
           What is sent: <span className="font-medium text-ink">{lead.name}</span>,{' '}
           <span className="font-medium text-ink">
@@ -377,7 +392,9 @@ function SendModal({
               , <span className="font-medium text-ink">{lead.email}</span>
             </>
           ) : null}
-          , with the course, {needsSpecialization ? 'specialization, ' : ''}state and city above.
+          {contactOnly
+            ? '. Nothing else is sent.'
+            : `, with the course, ${needsSpecialization ? 'specialization, ' : ''}state and city above.`}
         </div>
         <label className="flex items-start gap-2 text-sm text-ink">
           <input

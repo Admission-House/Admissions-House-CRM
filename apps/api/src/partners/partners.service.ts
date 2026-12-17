@@ -15,16 +15,18 @@ import {
   PARTNERS,
   partnerByKey,
   readAnswer,
+  wireBody,
   withoutSecret,
   type Partner,
 } from './partners.registry.js';
 
 export const sendSchema = z.object({
-  course: z.string().trim().min(1).max(200),
+  /** Empty for a college that takes only the student's contact details. */
+  course: z.string().trim().max(200).default(''),
   /** Empty for a college whose courses have no specializations. */
   specialization: z.string().trim().max(200).default(''),
-  state: z.string().trim().min(1).max(80),
-  city: z.string().trim().min(1).max(120),
+  state: z.string().trim().max(80).default(''),
+  city: z.string().trim().max(120).default(''),
   /** The student has already been sent to this college; send again on purpose. */
   resend: z.boolean().optional(),
 });
@@ -41,6 +43,8 @@ export interface PartnerView {
   states: string[];
   /** The college gave no state and city list: the form takes them as text. */
   freeLocation: boolean;
+  /** The college takes only name, email and mobile: the form asks for no course, state or city. */
+  contactOnly: boolean;
 }
 
 export interface SubmissionView {
@@ -82,6 +86,7 @@ export class PartnersService {
       programs: p.programs,
       states: p.locations ? Object.keys(p.locations) : [],
       freeLocation: p.locations === null,
+      contactOnly: !!p.contactOnly,
     }));
   }
 
@@ -206,10 +211,11 @@ export class PartnersService {
         { field: checked.field, message: checked.message },
       ]);
     // A course with no specializations is sent, kept and shown without one, whatever the form carried.
-    const input: SendInput = partner.programs.find((p) => p.course === given.course)!
-      .specializations.length
-      ? given
-      : { ...given, specialization: '' };
+    const input: SendInput = partner.contactOnly
+      ? { ...given, course: '', specialization: '', state: '', city: '' }
+      : partner.programs.find((p) => p.course === given.course)!.specializations.length
+        ? given
+        : { ...given, specialization: '' };
 
     const started = await this.db.withTenant(auth.tenantId, async (trx) => {
       await this.access.get(trx, auth, leadId, true);
@@ -267,7 +273,7 @@ export class PartnersService {
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'application/json' },
-        body: JSON.stringify(started.payload),
+        body: JSON.stringify(wireBody(partner, started.payload)),
         signal: AbortSignal.timeout(this.env.PARTNER_TIMEOUT_SEC * 1000),
         redirect: 'error',
       });
@@ -298,8 +304,14 @@ export class PartnersService {
           userId: auth.userId,
           type: 'partner',
           field: partner.key,
-          newValue: input.specialization ? `${input.course} (${input.specialization})` : input.course,
-          remark: `Sent to ${partner.name}: ${input.course}${input.specialization ? `, ${input.specialization}` : ''}. ${input.city}, ${input.state}.`,
+          newValue: partner.contactOnly
+            ? 'sent'
+            : input.specialization
+              ? `${input.course} (${input.specialization})`
+              : input.course,
+          remark: partner.contactOnly
+            ? `Sent to ${partner.name}: name, email and mobile.`
+            : `Sent to ${partner.name}: ${input.course}${input.specialization ? `, ${input.specialization}` : ''}. ${input.city}, ${input.state}.`,
         });
       }
       await this.audit.by(trx, auth, {

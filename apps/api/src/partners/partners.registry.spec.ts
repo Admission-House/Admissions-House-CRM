@@ -5,6 +5,7 @@ import {
   partnerByKey,
   PARTNERS,
   readAnswer,
+  wireBody,
   withoutSecret,
 } from './partners.registry.js';
 
@@ -185,7 +186,9 @@ describe('colleges that give plain courses and no state or city list', () => {
 
   it('accept a listed course with any state and city, and refuse one that is not listed', () => {
     expect(checkChoices(cgc, choice)).toEqual({ campus: '' });
-    expect(checkChoices(cgc, { ...choice, state: 'Punjab', city: 'Mohali' })).toEqual({ campus: '' });
+    expect(checkChoices(cgc, { ...choice, state: 'Punjab', city: 'Mohali' })).toEqual({
+      campus: '',
+    });
     expect(checkChoices(cgc, { ...choice, course: 'BCA (not a course)' })).toMatchObject({
       field: 'course',
     });
@@ -222,5 +225,72 @@ describe('colleges that give plain courses and no state or city list', () => {
       url: 'https://api.in4.nopaperforms.com/dataporting/6764/admissions_house',
     });
     expect(iifm.credentials({} as never).secret).toBeUndefined();
+  });
+});
+
+describe('Chandigarh University (LeadSquared)', () => {
+  const cu = partnerByKey('chandigarh-university')!;
+  const lead = {
+    name: 'Bret Lee',
+    email: 'bret@x.co',
+    phone: '919876543210',
+    sourceName: 'Website',
+  };
+
+  it('takes only contact details, so any course, state and city are accepted and not sent', () => {
+    expect(cu.contactOnly).toBe(true);
+    expect(checkChoices(cu, { course: '', specialization: '', state: '', city: '' })).toEqual({
+      campus: '',
+    });
+  });
+
+  it('sends the four contact fields and the source as {Attribute, Value} pairs', () => {
+    const body = buildPayload(
+      cu,
+      'tok',
+      lead,
+      { course: '', specialization: '', state: '', city: '' },
+      '',
+    );
+    expect(body).toEqual({
+      FirstName: 'Bret',
+      LastName: 'Lee',
+      EmailAddress: 'bret@x.co',
+      Phone: '9876543210',
+      Source: 'admissionshouse',
+    });
+    expect(JSON.stringify(withoutSecret(body))).not.toContain('tok');
+    expect(wireBody(cu, body)).toEqual([
+      { Attribute: 'FirstName', Value: 'Bret' },
+      { Attribute: 'LastName', Value: 'Lee' },
+      { Attribute: 'EmailAddress', Value: 'bret@x.co' },
+      { Attribute: 'Phone', Value: '9876543210' },
+      { Attribute: 'Source', Value: 'admissionshouse' },
+    ]);
+  });
+
+  it('leaves out the last name for a one-word name', () => {
+    const body = buildPayload(
+      cu,
+      'tok',
+      { ...lead, name: 'Pushpendra' },
+      { course: '', specialization: '', state: '', city: '' },
+      '',
+    );
+    expect(body).not.toHaveProperty('LastName');
+  });
+
+  it('puts the token in the address only, and is not set up without it', () => {
+    expect(cu.credentials({} as never).secret).toBeUndefined();
+    const c = cu.credentials({ PARTNER_CU_TOKEN: 'abc-12345' } as never);
+    expect(c.url).toBe(`${cu.defaultUrl}?token=abc-12345`);
+  });
+
+  it("reads LeadSquared's capitalised answers", () => {
+    expect(readAnswer(200, '{"Status":"Success","Message":{"Id":"1"}}').ok).toBe(true);
+    expect(readAnswer(200, '{"Status":"Error","ExceptionMessage":"Duplicate"}')).toEqual({
+      ok: false,
+      message: 'Duplicate',
+    });
   });
 });
