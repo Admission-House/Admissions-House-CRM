@@ -63,8 +63,8 @@ export class FilterValuesDto extends createZodDto(filterValuesSchema) {}
 
 export const listLeadsSchema = pageQuerySchema.extend({
   q: z.string().trim().max(100).optional(),
-  /** One queue, or "open": every lead not in the Closed queue (the "All leads" list, where a closed lead leaves the list). */
-  queue: z.enum([...QUEUES, 'open']).optional(),
+  /** One queue, "admitted" (admission done), or "open": every lead neither admitted nor in the Closed queue (the "All leads" list, where a closed lead leaves the list). */
+  queue: z.enum([...QUEUES, 'admitted', 'open']).optional(),
   statusId: z.uuid().optional(),
   sourceId: z.uuid().optional(),
   /** A person, "me", "unassigned", or "dump": the leads held by a Super Admin (taken back, waiting to be handed out). */

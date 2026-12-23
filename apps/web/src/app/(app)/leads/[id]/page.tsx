@@ -15,7 +15,12 @@ import {
   type LeadDetail,
 } from '@/components/leads/lead-panels';
 import { CopyButton } from '@/components/ui/copy-button';
-import { PartnerPanel } from '@/components/leads/partner-panel';
+import {
+  PartnerPanel,
+  SentColleges,
+  sentColleges,
+  type Submission,
+} from '@/components/leads/partner-panel';
 import { ProfileTab } from '@/components/leads/profile-tab';
 import { VideoModal } from '@/components/leads/video-modal';
 import { LogCallModal, recordDial, telHref } from '@/components/leads/log-call-modal';
@@ -67,6 +72,10 @@ function Workspace() {
   const dnp = useApi<unknown[]>(can('lead.read') ? `/leads/${id}/shortlists` : null, {
     view: 'ni_dnp',
   });
+  // Colleges the lead was sent to are shortlisted too (or DNP), so they are counted and listed with the others.
+  const submissions = useApi<Submission[]>(
+    can('lead.read') ? `/leads/${id}/partner-submissions` : null,
+  );
   const [version, setVersion] = useState(0);
   const [calling, setCalling] = useState(false);
   const [videoOpen, setVideoOpen] = useState(false);
@@ -91,6 +100,7 @@ function Workspace() {
     lead.reload();
     shortlisted.reload();
     dnp.reload();
+    submissions.reload();
     setVersion((v) => v + 1);
   };
 
@@ -130,6 +140,16 @@ function Workspace() {
   }
   const l = lead.data;
   if (!l) return null;
+
+  const sent = sentColleges(submissions.data ?? []);
+  const sentActive = sent.filter((s) => !s.dnp);
+  const sentDnp = sent.filter((s) => s.dnp);
+  const sentCards = (items: Submission[]) =>
+    items.length > 0 ? (
+      <SentColleges lead={l} items={items} onChanged={submissions.reload} />
+    ) : undefined;
+  const count = (own: unknown[] | null, fromPartners: number) =>
+    own ? own.length + fromPartners : undefined;
 
   return (
     <>
@@ -265,9 +285,9 @@ function Workspace() {
             label: t.label,
             count:
               t.key === 'shortlisted'
-                ? shortlisted.data?.length
+                ? count(shortlisted.data, sentActive.length)
                 : t.key === 'nidnp'
-                  ? dnp.data?.length
+                  ? count(dnp.data, sentDnp.length)
                   : undefined,
           }))}
           value={tab}
@@ -310,7 +330,7 @@ function Workspace() {
               )}
             </Panel>
             <AssignPanel lead={l} onChanged={changed} />
-            <PartnerPanel lead={l} />
+            <PartnerPanel lead={l} onChanged={submissions.reload} />
             <CustomFieldsPanel lead={l} />
           </div>
         </div>
@@ -324,6 +344,7 @@ function Workspace() {
           view="active"
           onChanged={changed}
           empty="No college shortlisted yet"
+          also={sentCards(sentActive)}
         />
       )}
       {tab === 'nidnp' && (
@@ -333,6 +354,7 @@ function Workspace() {
           view="ni_dnp"
           onChanged={changed}
           empty="No college marked DNP"
+          also={sentCards(sentDnp)}
         />
       )}
       {tab === 'documents' && <DocumentsTab key={`d${version}`} lead={l} />}

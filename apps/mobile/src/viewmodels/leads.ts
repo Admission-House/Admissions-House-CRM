@@ -12,6 +12,7 @@ export const QUEUES: { key: string; label: string }[] = [
   { key: 'followup', label: 'Follow-up' },
   { key: 'counselled', label: 'Counselled' },
   { key: 'fee_paid', label: 'Fee paid' },
+  { key: 'admitted', label: 'Admissions done' },
   { key: 'closed', label: 'Closed' },
 ];
 

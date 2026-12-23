@@ -42,6 +42,21 @@ export function likePattern(text: string): string {
   return `%${text.replace(/[\\%_]/g, '\\$&')}%`;
 }
 
+// ----------------------------------------------------------------- status lock
+
+/**
+ * Once the application fee is paid the status stays. It may only move forward: to another fee-paid status, or to one
+ * that means the admission is done. The same holds for an admitted lead that had paid, so the lock cannot be walked
+ * around by going through "admitted". A status set by mistake is put right by a Super Admin (not checked here).
+ */
+export function isStatusLocked(
+  from: { queue: string; isWon: boolean; hasPaid: boolean },
+  to: { queue: string; isWon: boolean },
+): boolean {
+  const paid = from.queue === 'fee_paid' || (from.isWon && from.hasPaid);
+  return paid && !to.isWon && to.queue !== 'fee_paid';
+}
+
 // -------------------------------------------------------------------- history
 
 export interface FieldChange {

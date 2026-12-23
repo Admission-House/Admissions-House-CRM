@@ -13,6 +13,7 @@ import {
   assertFollowUpTime,
   classifySearch,
   diffFields,
+  isStatusLocked,
   likePattern,
 } from './lead-rules.js';
 
@@ -189,5 +190,31 @@ describe('leadVisibility', () => {
       leadVisibility({ ...base, dataScope: 'team', permissions: new Set(['lead.assign']) }),
     );
     expect(withPool.toLowerCase()).toContain('"l"."assigned_to" is null');
+  });
+});
+
+describe('status lock', () => {
+  const working = { queue: 'followup', isWon: false, hasPaid: false };
+  const paid = { queue: 'fee_paid', isWon: false, hasPaid: true };
+  const admittedAfterPaying = { queue: 'closed', isWon: true, hasPaid: true };
+  const admittedOnly = { queue: 'closed', isWon: true, hasPaid: false };
+  const lost = { queue: 'closed', isWon: false };
+
+  it('lets a lead that has not paid go anywhere', () => {
+    for (const to of [working, paid, admittedOnly, lost])
+      expect(isStatusLocked(working, to)).toBe(false);
+  });
+
+  it('lets a fee-paid lead only stay paid or be admitted', () => {
+    expect(isStatusLocked(paid, paid)).toBe(false);
+    expect(isStatusLocked(paid, admittedOnly)).toBe(false);
+    expect(isStatusLocked(paid, working)).toBe(true);
+    expect(isStatusLocked(paid, lost)).toBe(true);
+  });
+
+  it('does not let the lock be walked around through "admitted"', () => {
+    expect(isStatusLocked(admittedAfterPaying, working)).toBe(true);
+    expect(isStatusLocked(admittedAfterPaying, paid)).toBe(false);
+    expect(isStatusLocked(admittedOnly, working)).toBe(false);
   });
 });

@@ -26,7 +26,7 @@ export interface NavItem {
   /** The item shows when the person has any of these permissions. */
   any: string[];
   /** Which count from /leads/queues to show beside it. */
-  count?: 'total' | 'fresh' | 'missed' | 'followup' | 'counselled' | 'fee_paid';
+  count?: 'total' | 'fresh' | 'missed' | 'followup' | 'counselled' | 'fee_paid' | 'admitted';
   children?: NavItem[];
   /** Shown only once a calling provider is connected (the phone screens do nothing without one). */
   needsPhone?: boolean;
@@ -79,6 +79,13 @@ const ALL: NavItem[] = [
         icon: CheckCircle2,
         any: ['lead.read'],
         count: 'fee_paid',
+      },
+      {
+        label: 'Admissions done',
+        href: '/leads?queue=admitted',
+        icon: GraduationCap,
+        any: ['lead.read'],
+        count: 'admitted',
       },
       { label: 'All leads', href: '/leads', icon: Users, any: ['lead.read'], count: 'total' },
       // Leads taken back from counsellors, waiting in a Super Admin's name to be handed out again.

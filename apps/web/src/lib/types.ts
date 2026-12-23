@@ -54,6 +54,8 @@ export interface StatusOption {
   /** Offered when disposing a lead; false for a status the system uses or an older one. */
   selectable?: boolean;
   isActive?: boolean;
+  /** Moving a lead here means the student took admission. */
+  isWon?: boolean;
   substatuses?: { id: string; name: string; requiresComment?: boolean }[];
 }
 

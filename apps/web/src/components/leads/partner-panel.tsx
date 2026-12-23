@@ -2,7 +2,17 @@
 
 import { CheckCircle2, GraduationCap, XCircle } from 'lucide-react';
 import { useState } from 'react';
-import { Badge, Button, Field, Input, Notice, Panel, Select, Textarea } from '@/components/ui';
+import {
+  Badge,
+  Button,
+  Card,
+  Field,
+  Input,
+  Notice,
+  Panel,
+  Select,
+  Textarea,
+} from '@/components/ui';
 import { Modal } from '@/components/ui/modal';
 import { api, errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -22,7 +32,7 @@ interface Partner {
   contactOnly?: boolean;
 }
 
-interface Submission {
+export interface Submission {
   id: string;
   partner: string;
   partnerName: string;
@@ -40,7 +50,7 @@ interface Submission {
  * Sending the student to a college that takes leads through its own API. Shows what has already gone, and opens a form
  * to send the lead: the course and specialization, and the student's state and city, all from the college's own lists.
  */
-export function PartnerPanel({ lead }: { lead: LeadDetail }) {
+export function PartnerPanel({ lead, onChanged }: { lead: LeadDetail; onChanged?: () => void }) {
   const { can } = useAuth();
   const partners = useApi<Partner[]>('/partners');
   const sent = useApi<Submission[]>(`/leads/${lead.id}/partner-submissions`);
@@ -118,6 +128,7 @@ export function PartnerPanel({ lead }: { lead: LeadDetail }) {
                           method: 'DELETE',
                         });
                         sent.reload();
+                        onChanged?.();
                       } catch (e) {
                         setMoveError(errorText(e));
                       }
@@ -162,6 +173,7 @@ export function PartnerPanel({ lead }: { lead: LeadDetail }) {
           onDone={() => {
             setDnpFor(null);
             sent.reload();
+            onChanged?.();
           }}
         />
       )}
@@ -174,10 +186,91 @@ export function PartnerPanel({ lead }: { lead: LeadDetail }) {
           onSent={() => {
             setOpen(null);
             sent.reload();
+            onChanged?.();
           }}
         />
       )}
     </Panel>
+  );
+}
+
+/** The colleges the lead has been sent to, one entry each: the newest send that the college accepted. */
+export function sentColleges(rows: Submission[]): Submission[] {
+  const seen = new Set<string>();
+  return rows.filter((r) => r.state === 'sent' && !seen.has(r.partner) && !!seen.add(r.partner));
+}
+
+/** The same colleges as cards, for the lead's Shortlisted and DNP tabs: a college a student was sent to is shortlisted. */
+export function SentColleges({
+  lead,
+  items,
+  onChanged,
+}: {
+  lead: LeadDetail;
+  items: Submission[];
+  onChanged: () => void;
+}) {
+  const { can } = useAuth();
+  const [dnpFor, setDnpFor] = useState<Submission | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function moveBack(id: string) {
+    setError(null);
+    try {
+      await api(`/leads/${lead.id}/partner-submissions/${id}/dnp`, { method: 'DELETE' });
+      onChanged();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
+  return (
+    <>
+      {error && <Notice tone="bad">{error}</Notice>}
+      {items.map((s) => (
+        <Card key={s.id}>
+          <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-info">{s.partnerName}</p>
+              <p className="mt-0.5 text-xs text-muted">
+                {s.course ? `${s.course}${s.specialization ? `, ${s.specialization}` : ''} · ` : ''}
+                Sent to the college{s.submittedBy ? ` by ${s.submittedBy}` : ''},{' '}
+                {fmtDateTime(s.createdAt)}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Badge tone={s.dnp ? 'bad' : 'ok'}>{s.dnp ? 'Did not pick' : 'Shortlisted'}</Badge>
+              {can('lead.update') &&
+                (s.dnp ? (
+                  <Button size="sm" variant="secondary" onClick={() => void moveBack(s.id)}>
+                    Move back
+                  </Button>
+                ) : (
+                  <Button size="sm" variant="secondary" onClick={() => setDnpFor(s)}>
+                    Mark DNP
+                  </Button>
+                ))}
+            </div>
+          </div>
+          {s.dnp && (
+            <p className="mx-4 mb-3 rounded-md bg-warn-50 px-3 py-2 text-xs text-warn">
+              DNP{s.dnp.by ? ` by ${s.dnp.by}` : ''}: {s.dnp.reason}
+            </p>
+          )}
+        </Card>
+      ))}
+      {dnpFor && (
+        <DnpModal
+          lead={lead}
+          submission={dnpFor}
+          onClose={() => setDnpFor(null)}
+          onDone={() => {
+            setDnpFor(null);
+            onChanged();
+          }}
+        />
+      )}
+    </>
   );
 }
 

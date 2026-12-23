@@ -46,6 +46,7 @@ const QUEUE_LABEL: Record<string, string> = {
   followup: 'Follow-up',
   counselled: 'Counselled',
   fee_paid: 'Fee paid',
+  admitted: 'Admissions done',
   closed: 'Closed',
 };
 const TEAM_LABEL: Record<string, { label: string; color: string }> = {

@@ -1,7 +1,7 @@
 'use client';
 
 import { Check, MapPin, Plus, Trash2, Undo2 } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   Badge,
   Button,
@@ -867,17 +867,20 @@ export function ShortlistTab({
   view,
   onChanged,
   empty,
+  also,
 }: {
   lead: LeadDetail;
   view: 'active' | 'ni_dnp' | 'reconciled';
   onChanged: () => void;
   empty: string;
+  /** Colleges that belong to this list but are kept elsewhere (those the lead was sent to). */
+  also?: ReactNode;
 }) {
   const { can } = useAuth();
   const list = useApi<Shortlist[]>(`/leads/${lead.id}/shortlists`, { view });
   if (list.loading && !list.data) return <Spinner />;
   if (list.error) return <Notice tone="bad">{list.error.message}</Notice>;
-  if ((list.data?.length ?? 0) === 0)
+  if ((list.data?.length ?? 0) === 0 && !also)
     return (
       <Card>
         <Empty title={empty} />
@@ -885,6 +888,7 @@ export function ShortlistTab({
     );
   return (
     <div className="space-y-4">
+      {also}
       {list.data!.map((s) => (
         <ShortlistCard
           key={s.id}

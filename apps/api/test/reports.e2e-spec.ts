@@ -216,7 +216,21 @@ describe('productivity and activity', () => {
     ).rows[0].d; // the company's own day, not UTC
     expect(lc1.day).toBe(today);
     expect(row(res, 'name', 'lc2')).toMatchObject({ calls: 1, connected: 0 });
-    expect(res.json().columns.length).toBe(7);
+    expect(res.json().columns.length).toBe(8);
+
+    // The total in the table is the same number as in the list opened from that row.
+    for (const person of ['lc1', 'lc2']) {
+      const list = await api.call(
+        'GET',
+        `/reports/worked-leads?userId=${fx.user(person).id}&day=${today}`,
+        t.admin!,
+      );
+      const total = list.json().totals.leads;
+      expect(total).toBeGreaterThan(0);
+      expect(row(res, 'name', person)!.leadsWorked).toBe(total);
+      const activity = await api.call('GET', '/reports/activity', t.admin!);
+      expect(row(activity, 'name', person)!.leadsWorked).toBe(total);
+    }
   });
 
   it('follows scope and the user filter', async () => {

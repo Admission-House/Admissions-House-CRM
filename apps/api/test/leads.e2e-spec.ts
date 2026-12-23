@@ -545,6 +545,7 @@ describe('queues', () => {
       total,
     );
     expect(Object.keys(q.queues).sort()).toEqual([
+      'admitted',
       'closed',
       'counselled',
       'fee_paid',
@@ -1339,5 +1340,76 @@ describe('the history of a lead', () => {
     expect(second.json().items[0].remark).toBe('Note 2');
     const seen = [...first.json().items, ...second.json().items].map((a: { id: string }) => a.id);
     expect(new Set(seen).size).toBe(seen.length);
+  });
+});
+
+describe('a lead that has paid the application fee', () => {
+  const move = async (token: string, id: string, name: string) =>
+    api.call('POST', `/leads/${id}/status`, token, {
+      statusId: await statusId(name),
+      remark: 'Spoke to the student',
+    });
+
+  it('keeps that status for everyone but a Super Admin, one at a time or in bulk', async () => {
+    const paid = await lead(t.lc1!);
+    const other = await lead(t.lc1!);
+    expect((await move(t.lc1!, paid.id, 'Fee Paid')).statusCode).toBe(200);
+
+    expect(errorCode(await move(t.lc1!, paid.id, 'Contacted'))).toBe('STATUS_LOCKED');
+    expect(errorCode(await move(t.admin!, paid.id, 'Not Interested'))).toBe('STATUS_LOCKED');
+    // A comment on the same status is still welcome.
+    expect((await move(t.lc1!, paid.id, 'Fee Paid')).statusCode).toBe(200);
+
+    const bulk = await api.call('POST', '/leads/bulk/status', t.admin!, {
+      leadIds: [paid.id, other.id],
+      statusId: await statusId('Contacted'),
+    });
+    expect(errorCode(bulk)).toBe('STATUS_LOCKED');
+    // All or nothing: the other lead did not move either.
+    const untouched = await api.call('GET', `/leads/${other.id}`, t.admin!);
+    expect(untouched.json().status.name).toBe('New');
+
+    expect((await move(t.sa!, paid.id, 'Contacted')).statusCode).toBe(200);
+  });
+});
+
+describe('admissions done', () => {
+  it('is its own list: a lead in a "won" status leaves Closed and the open leads', async () => {
+    await owner.query(
+      `INSERT INTO lead_statuses (tenant_id, name, queue, is_open, is_won, sort_order) VALUES ($1, 'Admitted', 'closed', false, true, 9)`,
+      [fx.tenantId],
+    );
+    const counts = async () => (await api.call('GET', '/leads/queues', t.lc1!)).json();
+    const l = await lead(t.lc1!);
+    const before = await counts();
+    const res = await api.call('POST', `/leads/${l.id}/status`, t.lc1!, {
+      statusId: await statusId('Admitted'),
+      remark: 'Took admission',
+    });
+    expect(res.json().queue).toBe('admitted');
+    const after = await counts();
+    expect(after.queues.admitted).toBe(before.queues.admitted + 1);
+    expect(after.queues.closed).toBe(before.queues.closed);
+    expect(after.total).toBe(before.total);
+    const ids = async (queue: string) =>
+      (await everything(t.lc1!, `queue=${queue}`)).map((x) => x.id);
+    expect(await ids('admitted')).toContain(l.id);
+    expect(await ids('closed')).not.toContain(l.id);
+    expect(await ids('open')).not.toContain(l.id);
+  });
+
+  it('leaves a "won" status that is filed under fee paid in the fee-paid list', async () => {
+    await owner.query(
+      `INSERT INTO lead_statuses (tenant_id, name, queue, is_open, is_won, sort_order) VALUES ($1, 'Paid and won', 'fee_paid', true, true, 10)`,
+      [fx.tenantId],
+    );
+    const l = await lead(t.lc1!);
+    const res = await api.call('POST', `/leads/${l.id}/status`, t.lc1!, {
+      statusId: await statusId('Paid and won'),
+      remark: 'Fee received',
+      followUp: { dueAt: inAnHour() },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().queue).toBe('fee_paid');
   });
 });

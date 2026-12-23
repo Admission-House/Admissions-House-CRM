@@ -25,6 +25,7 @@ import {
   assertFollowUpTime,
   classifySearch,
   diffFields,
+  isStatusLocked,
   likePattern,
 } from './lead-rules.js';
 import type {
@@ -47,9 +48,11 @@ import type {
  * The queue a lead is shown in. A fresh or follow-up lead that is still open and whose follow-up time has passed
  * belongs in Missed; otherwise it sits in the queue of its status. A Counselled or Application-fee-paid lead stays where
  * the counsellor put it, even when its follow-up date has passed (the date shows in red on the list). Each lead is in
- * exactly one queue, so the counts add up.
+ * exactly one queue, so the counts add up. A lead whose status means the admission is done (the company's "won"
+ * statuses) is in "admitted". A won status that the company filed under "fee paid" stays there, so that list never
+ * empties because of a settings tick.
  */
-const EFFECTIVE_QUEUE = sql`CASE WHEN s.is_open AND s.queue IN ('fresh', 'followup') AND l.next_followup_at < now() THEN 'missed' ELSE s.queue END`;
+const EFFECTIVE_QUEUE = sql`CASE WHEN s.is_won AND s.queue <> 'fee_paid' THEN 'admitted' WHEN s.is_open AND s.queue IN ('fresh', 'followup') AND l.next_followup_at < now() THEN 'missed' ELSE s.queue END`;
 
 /**
  * The lead dump: leads that sit in the name of a Super Admin. It is not a status and not a table. A lead taken back from
@@ -451,6 +454,7 @@ export class LeadsService {
         followup: 0,
         counselled: 0,
         fee_paid: 0,
+        admitted: 0,
         closed: 0,
       };
       let unassigned = 0;
@@ -735,9 +739,10 @@ export class LeadsService {
         );
         const oldStatus = await trx
           .selectFrom('lead_statuses')
-          .select('name')
+          .select(['name', 'queue', 'is_won'])
           .where('id', '=', lead.status_id)
           .executeTakeFirstOrThrow();
+        await this.assertNotLocked(trx, auth, [{ id, ...oldStatus }], status);
         await trx
           .updateTable('leads')
           .set({
@@ -836,19 +841,22 @@ export class LeadsService {
       );
 
       if (changing.length > 0) {
+        const old = await trx
+          .selectFrom('lead_statuses')
+          .select(['id', 'name', 'queue', 'is_won'])
+          .where('id', 'in', [...new Set(changing.map((l) => l.status_id))])
+          .execute();
+        const byId = new Map(old.map((r) => [r.id, r]));
+        // All or nothing: the person is told how many to untick rather than left guessing which did not change.
+        await this.assertNotLocked(
+          trx,
+          auth,
+          changing.map((l) => ({ ...byId.get(l.status_id)!, id: l.id })),
+          status,
+        );
         // One UPDATE for all of them, and one lookup of the old status names instead of one per lead.
         await sql`UPDATE leads SET status_id = ${status.id}, substatus_id = ${dto.substatusId ?? null}, updated_by = ${auth.userId}
                   WHERE id = ANY (${changing.map((l) => l.id)}::uuid[])`.execute(trx);
-        const oldIds = [...new Set(changing.map((l) => l.status_id))];
-        const names = new Map(
-          (
-            await trx
-              .selectFrom('lead_statuses')
-              .select(['id', 'name'])
-              .where('id', 'in', oldIds)
-              .execute()
-          ).map((r) => [r.id, r.name]),
-        );
         await this.writer.activities(
           trx,
           changing.map((lead) => ({
@@ -857,7 +865,7 @@ export class LeadsService {
             userId: auth.userId,
             type: 'status_change',
             field: 'status',
-            oldValue: names.get(lead.status_id) ?? null,
+            oldValue: byId.get(lead.status_id)?.name ?? null,
             newValue: status.name,
             remark: dto.remark,
           })),
@@ -927,8 +935,7 @@ export class LeadsService {
     // A lead held by any Super Admin is already in the dump; moving it between Super Admins is not a take-back from a
     // counsellor, and would be counted as one.
     // (An unassigned lead has a NULL owner, so the test is spelled to keep it.)
-    if (!includeMine)
-      c.push(sql<SqlBool>`(l.assigned_to IS NULL OR NOT (${HELD_BY_SUPER_ADMIN}))`);
+    if (!includeMine) c.push(sql<SqlBool>`(l.assigned_to IS NULL OR NOT (${HELD_BY_SUPER_ADMIN}))`);
     return sql.join(c, sql` AND `);
   }
 
@@ -1416,7 +1423,7 @@ export class LeadsService {
       );
     }
 
-    if (q.queue === 'open') c.push(sql<SqlBool>`${EFFECTIVE_QUEUE} <> 'closed'`);
+    if (q.queue === 'open') c.push(sql<SqlBool>`${EFFECTIVE_QUEUE} NOT IN ('closed', 'admitted')`);
     else if (q.queue) c.push(sql<SqlBool>`${EFFECTIVE_QUEUE} = ${q.queue}`);
     if (q.statusId) c.push(sql<SqlBool>`l.status_id = ${q.statusId}::uuid`);
     if (q.sourceId && canSeeSource(auth)) c.push(sql<SqlBool>`l.source_id = ${q.sourceId}::uuid`);
@@ -1772,6 +1779,39 @@ export class LeadsService {
     }
   }
 
+  /** Refuses a change that would move a lead that has paid the application fee backwards (see isStatusLocked). */
+  private async assertNotLocked(
+    trx: Trx,
+    auth: AuthContext,
+    leads: { id: string; queue: string; is_won: boolean }[],
+    to: { queue: string; is_won: boolean },
+  ): Promise<void> {
+    if (auth.roleKey === 'super_admin' || to.is_won || to.queue === 'fee_paid') return;
+    // Only an admitted lead needs its history read: did it ever stand at "fee paid"?
+    const admitted = leads.filter((l) => l.is_won).map((l) => l.id);
+    const paid = new Set<string>();
+    if (admitted.length > 0) {
+      const { rows } = await sql<{ lead_id: string }>`
+        SELECT DISTINCT a.lead_id FROM lead_activities a
+        JOIN lead_statuses s ON s.queue = 'fee_paid' AND (a.new_value = s.name OR starts_with(a.new_value, s.name || ' / '))
+        WHERE a.type = 'status_change' AND a.lead_id = ANY (${admitted}::uuid[])`.execute(trx);
+      for (const r of rows) paid.add(r.lead_id);
+    }
+    const locked = leads.filter((l) =>
+      isStatusLocked(
+        { queue: l.queue, isWon: l.is_won, hasPaid: paid.has(l.id) },
+        { queue: to.queue, isWon: to.is_won },
+      ),
+    ).length;
+    if (locked === 0) return;
+    throw AppError.conflict(
+      'STATUS_LOCKED',
+      leads.length === 1
+        ? 'The application fee is paid, so this status cannot be changed. Ask a Super Admin.'
+        : `${locked} of these leads have paid the application fee, so their status cannot be changed. Untick them, or ask a Super Admin.`,
+    );
+  }
+
   private async requireStatus(trx: Trx, statusId: string, substatusId: string | null | undefined) {
     const { rows } = await sql<{
       id: string;
@@ -1783,8 +1823,9 @@ export class LeadsService {
       selectable: boolean;
       substatus_requires_comment: boolean;
       is_won: boolean;
+      queue: string;
     }>`
-      SELECT s.id, s.name, s.is_open, s.requires_followup, s.requires_substatus, s.selectable, s.is_won, ss.name AS substatus_name,
+      SELECT s.id, s.name, s.is_open, s.requires_followup, s.requires_substatus, s.selectable, s.is_won, s.queue, ss.name AS substatus_name,
              COALESCE(ss.requires_comment, false) AS substatus_requires_comment
       FROM lead_statuses s
       LEFT JOIN lead_substatuses ss ON ss.id = ${substatusId ?? null}::uuid AND ss.status_id = s.id

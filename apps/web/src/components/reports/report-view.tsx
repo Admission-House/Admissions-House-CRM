@@ -68,8 +68,10 @@ export function ReportView({
         : [],
     [data],
   );
+  // "Leads worked on" counts different leads within one day, so days cannot be added up: it is not charted.
+  const charted = useMemo(() => numeric.filter((c) => c.key !== 'leadsWorked'), [numeric]);
   const metric =
-    numeric.find((c) => c.key === pick) ?? numeric.find((c) => c.key === chartFirst) ?? numeric[0];
+    charted.find((c) => c.key === pick) ?? charted.find((c) => c.key === chartFirst) ?? charted[0];
   const byDay =
     !!data &&
     data.columns.some((c) => c.key === 'day') &&
@@ -120,7 +122,7 @@ export function ReportView({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        {numeric.length > 1 ? (
+        {charted.length > 1 ? (
           <label className="flex items-center gap-2 text-sm text-muted">
             Chart
             <Select
@@ -129,7 +131,7 @@ export function ReportView({
               onChange={(e) => setPick(e.target.value)}
               className="w-64"
             >
-              {numeric.map((c) => (
+              {charted.map((c) => (
                 <option key={c.key} value={c.key}>
                   {c.label}
                 </option>

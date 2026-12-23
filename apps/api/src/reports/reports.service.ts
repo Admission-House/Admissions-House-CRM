@@ -14,6 +14,27 @@ import { groupByLead, totalsOf, type WorkedLead, type WorkedRow } from './worked
 const MAX_DAYS = 366;
 /** The most actions listed for one person and day; a counsellor does not do more than this in a day. */
 const MAX_WORKED_ROWS = 3000;
+
+/**
+ * One row for every thing that makes a lead count as "worked on" by a person on a day: a call, a change or note on the
+ * lead, a follow-up finished. It is the same definition as the list opened from a report row (see workedLeads), so the
+ * total in the table and the total in that list agree. Handing leads out and adding them is not working on them.
+ */
+const workedLeadRows = (
+  tz: string,
+  r: { fromTs: unknown; toTs: unknown },
+  who: (col: string) => Expression<SqlBool>,
+) => sql`
+  SELECT c.user_id, (c.started_at AT TIME ZONE ${tz})::date AS day, c.lead_id FROM call_log c
+   WHERE c.user_id IS NOT NULL AND c.started_at >= ${r.fromTs}::timestamptz AND c.started_at < ${r.toTs}::timestamptz AND ${who('c.user_id')}
+  UNION ALL
+  SELECT a.user_id, (a.created_at AT TIME ZONE ${tz})::date, a.lead_id FROM lead_activities a
+   WHERE a.user_id IS NOT NULL AND a.type NOT IN ('call', 'assignment', 'enquiry')
+     AND a.created_at >= ${r.fromTs}::timestamptz AND a.created_at < ${r.toTs}::timestamptz AND ${who('a.user_id')}
+  UNION ALL
+  SELECT f.user_id, (f.done_at AT TIME ZONE ${tz})::date, f.lead_id FROM followups f
+   WHERE f.done_at >= ${r.fromTs}::timestamptz AND f.done_at < ${r.toTs}::timestamptz AND ${who('f.user_id')}
+`;
 /** A person with no activity for this long, while signed in, is shown as idle. */
 const IDLE_AFTER_MIN = 10;
 
@@ -204,6 +225,7 @@ export class ReportsService {
         return parts.length ? sql<SqlBool>`${sql.join(parts, sql` AND `)}` : sql<SqlBool>`true`;
       };
       const { rows } = await sql<{
+        leads_worked: string;
         user_id: string;
         name: string;
         day: string;
@@ -214,15 +236,17 @@ export class ReportsService {
         followups: string;
       }>`
         WITH m AS (
-          SELECT c.user_id, (c.started_at AT TIME ZONE ${tz})::date AS day, 1 AS calls, (c.outcome = 'connected')::int AS connected, coalesce(c.duration_sec, 0) AS talk, 0 AS changes, 0 AS followups
+          SELECT c.user_id, (c.started_at AT TIME ZONE ${tz})::date AS day, 1 AS calls, (c.outcome = 'connected')::int AS connected, coalesce(c.duration_sec, 0) AS talk, 0 AS changes, 0 AS followups, NULL::uuid AS lead_id
           FROM call_log c WHERE c.user_id IS NOT NULL AND c.started_at >= ${r.fromTs}::timestamptz AND c.started_at < ${r.toTs}::timestamptz AND ${who('c.user_id')}
           UNION ALL
-          SELECT a.user_id, (a.created_at AT TIME ZONE ${tz})::date, 0, 0, 0, 1, 0
+          SELECT a.user_id, (a.created_at AT TIME ZONE ${tz})::date, 0, 0, 0, 1, 0, NULL
           FROM lead_activities a WHERE a.type = 'status_change' AND a.user_id IS NOT NULL AND a.created_at >= ${r.fromTs}::timestamptz AND a.created_at < ${r.toTs}::timestamptz AND ${who('a.user_id')}
           UNION ALL
-          SELECT f.user_id, (f.done_at AT TIME ZONE ${tz})::date, 0, 0, 0, 0, 1
-          FROM followups f WHERE f.done_at >= ${r.fromTs}::timestamptz AND f.done_at < ${r.toTs}::timestamptz AND ${who('f.user_id')})
-        SELECT u.id AS user_id, u.name, m.day::text AS day, sum(calls) AS calls, sum(connected) AS connected, sum(talk) AS talk, sum(changes) AS changes, sum(followups) AS followups
+          SELECT f.user_id, (f.done_at AT TIME ZONE ${tz})::date, 0, 0, 0, 0, 1, NULL
+          FROM followups f WHERE f.done_at >= ${r.fromTs}::timestamptz AND f.done_at < ${r.toTs}::timestamptz AND ${who('f.user_id')}
+          UNION ALL
+          SELECT w.user_id, w.day, 0, 0, 0, 0, 0, w.lead_id FROM (${workedLeadRows(tz, r, who)}) w)
+        SELECT u.id AS user_id, u.name, m.day::text AS day, sum(calls) AS calls, sum(connected) AS connected, sum(talk) AS talk, sum(changes) AS changes, sum(followups) AS followups, count(DISTINCT m.lead_id) AS leads_worked
         FROM m JOIN users u ON u.id = m.user_id GROUP BY u.id, u.name, m.day ORDER BY m.day DESC, u.name`.execute(
         trx,
       );
@@ -233,6 +257,7 @@ export class ReportsService {
         columns: [
           { key: 'day', label: 'Day' },
           { key: 'name', label: 'Counsellor' },
+          { key: 'leadsWorked', label: 'Total leads worked on' },
           { key: 'calls', label: 'Calls' },
           { key: 'connected', label: 'Connected calls' },
           { key: 'talkSec', label: 'Talk time (seconds)' },
@@ -244,6 +269,7 @@ export class ReportsService {
           // Not a column: lets the screen open "the leads this person worked on this day".
           userId: x.user_id,
           name: x.name,
+          leadsWorked: Number(x.leads_worked),
           calls: Number(x.calls),
           connected: Number(x.connected),
           talkSec: secs(x.talk),
@@ -338,13 +364,18 @@ export class ReportsService {
     return this.db.withTenant(auth.tenantId, async (trx) => {
       const r = await this.range(trx, q);
       const scoped = scopeCondition(auth, 'a.user_id');
+      const only = (col: string): Expression<SqlBool> =>
+        q.userId ? sql<SqlBool>`${sql.ref(col)} = ${q.userId}::uuid` : sql<SqlBool>`true`;
       const { rows } = await sql<Record<string, string>>`
         SELECT (a.created_at AT TIME ZONE ${r.tz})::date::text AS day, u.name, u.id AS user_id,
                count(*) AS total, count(*) FILTER (WHERE a.type = 'note') AS notes, count(*) FILTER (WHERE a.type = 'status_change') AS status_changes,
                count(*) FILTER (WHERE a.type = 'call') AS calls, count(*) FILTER (WHERE a.type = 'followup') AS followups,
                count(*) FILTER (WHERE a.type = 'document') AS documents, count(*) FILTER (WHERE a.type = 'shortlist') AS shortlists,
-               count(*) FILTER (WHERE a.type IN ('assignment', 'field_change', 'enquiry')) AS other
+               count(*) FILTER (WHERE a.type IN ('assignment', 'field_change', 'enquiry')) AS other,
+               coalesce(max(wl.n), 0) AS leads_worked
         FROM lead_activities a JOIN users u ON u.id = a.user_id
+        LEFT JOIN (SELECT w.user_id, w.day, count(DISTINCT w.lead_id) AS n FROM (${workedLeadRows(r.tz, r, only)}) w GROUP BY 1, 2) wl
+          ON wl.user_id = a.user_id AND wl.day = (a.created_at AT TIME ZONE ${r.tz})::date
         WHERE a.created_at >= ${r.fromTs}::timestamptz AND a.created_at < ${r.toTs}::timestamptz ${andIf(scoped)}
           ${q.userId ? sql`AND a.user_id = ${q.userId}::uuid` : sql``}
         GROUP BY 1, 2, 3 ORDER BY 1 DESC, 2`.execute(trx);
@@ -355,6 +386,7 @@ export class ReportsService {
         columns: [
           { key: 'day', label: 'Day' },
           { key: 'name', label: 'Person' },
+          { key: 'leadsWorked', label: 'Total leads worked on' },
           { key: 'total', label: 'Total' },
           { key: 'notes', label: 'Notes' },
           { key: 'statusChanges', label: 'Status changes' },
@@ -368,6 +400,7 @@ export class ReportsService {
           day: x.day!,
           userId: x.user_id!,
           name: x.name!,
+          leadsWorked: Number(x.leads_worked),
           total: Number(x.total),
           notes: Number(x.notes),
           statusChanges: Number(x.status_changes),

@@ -66,7 +66,7 @@ export interface LeadDetail {
 // ---------------------------------------------------------------- status
 
 export function StatusPanel({ lead, onChanged }: { lead: LeadDetail; onChanged: () => void }) {
-  const { can } = useAuth();
+  const { can, me } = useAuth();
   const statuses = useApi<StatusOption[]>('/lead-statuses');
   const [statusId, setStatusId] = useState('');
   const [substatusId, setSubstatusId] = useState('');
@@ -82,9 +82,14 @@ export function StatusPanel({ lead, onChanged }: { lead: LeadDetail; onChanged: 
   const [goNext, setGoNext] = useState(false);
 
   // The company's own list to choose from, plus the status the lead already has (so it still shows, even if it is no longer offered).
+  // After the fee is paid only a step forward is offered (the server refuses anything else).
+  const locked = lead.status.queue === 'fee_paid' && me?.user.role.key !== 'super_admin';
   const options =
     statuses.data?.filter(
-      (s) => s.isActive !== false && (s.selectable !== false || s.id === lead.status.id),
+      (s) =>
+        s.isActive !== false &&
+        (s.selectable !== false || s.id === lead.status.id) &&
+        (!locked || s.isWon || s.queue === 'fee_paid'),
     ) ?? [];
   // Every disposition is complete (company rule, 24 Nov): the status is chosen each time (it does not start on the current
   // one), a reason is chosen when the status has reasons, a comment is always written, and an open status always gets the
@@ -161,6 +166,12 @@ export function StatusPanel({ lead, onChanged }: { lead: LeadDetail; onChanged: 
       <form onSubmit={save} noValidate className="mt-4 space-y-4">
         {error && <Notice tone="bad">{error}</Notice>}
         {saved && <Notice tone="ok">{saved}</Notice>}
+        {locked && (
+          <Notice tone="warn">
+            The application fee is paid, so the status cannot go back. Ask a Super Admin if it was
+            set by mistake.
+          </Notice>
+        )}
         <Field
           label="Lead status"
           htmlFor="st"

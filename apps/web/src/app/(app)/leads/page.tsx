@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AddLeadModal } from '@/components/leads/add-lead-modal';
 import { ChosenNames, NameFilter } from '@/components/leads/name-filter';
 import { DumpPanel } from '@/components/leads/dump-panel';
@@ -63,6 +63,7 @@ const QUEUE_CHIPS = [
   { key: 'followup', label: 'Follow-up', dot: 'bg-info' },
   { key: 'counselled', label: 'Counselled', dot: 'bg-[#6b5bd2]' },
   { key: 'fee_paid', label: 'Application fee paid', dot: 'bg-ok' },
+  { key: 'admitted', label: 'Admissions done', dot: 'bg-ok' },
   { key: 'closed', label: 'Closed', dot: 'bg-subtle' },
 ] as const;
 
@@ -133,7 +134,7 @@ const INTENT_TONE = { hot: 'bad', warm: 'warn', cold: 'info' } as const;
 const queueTone = (q: string) =>
   q === 'missed'
     ? 'bad'
-    : q === 'fee_paid'
+    : q === 'fee_paid' || q === 'admitted'
       ? 'ok'
       : q === 'closed'
         ? 'neutral'
@@ -473,27 +474,37 @@ function Leads() {
     [params, router],
   );
 
+  // The searches this box has sent to the address and not yet seen arrive there.
+  const sent = useRef<string[]>([]);
   // Typing in the search box waits a moment before it asks the server.
   useEffect(() => {
     if (typed === null) return;
     const t = setTimeout(() => {
       // One or two letters are too short for the server to search; wait for a third (numbers are lead IDs).
       const word = typed.trim();
+      if (word === filters.q) return;
       if (word === '' || word.length >= 3 || /^\d+$/.test(word)) {
+        sent.current.push(word);
         set({ q: word });
       }
     }, 350);
     return () => clearTimeout(t);
-  }, [typed, set]);
-  // The box keeps what was typed until the address has caught up with it; letting go earlier showed the old search
-  // text for a moment (a flicker) before the new one appeared.
+  }, [typed, filters.q, set]);
+  // The box keeps exactly what was typed, spaces too, while the address follows it. It takes the address's text only
+  // when something else changed it (Reset, the menu, the back button). Handing back to the address as soon as the two
+  // matched apart from spaces removed the space just typed between a first and a last name.
   useEffect(() => {
-    if (typed !== null && filters.q === typed.trim()) setTyped(null);
-  }, [typed, filters.q]);
+    const at = sent.current.indexOf(filters.q);
+    if (at >= 0) sent.current.splice(0, at + 1);
+    else {
+      sent.current = [];
+      setTyped(null);
+    }
+  }, [filters.q]);
 
   // The Follow-up queue is a list of calls to make: the one due soonest comes first, unless the person chose another order.
   // "All" is every lead, closed ones too, so its count is the same as "in total" and the menu's "All leads"; Fresh,
-  // Missed, Follow-up, Counselled, Application fee paid and Closed are the parts it is made of.
+  // Missed, Follow-up, Counselled, Application fee paid, Admissions done and Closed are the parts it is made of.
   // Only "take back every lead this list matches" leaves the closed leads out when no queue is chosen: closed leads are
   // not work, so a take-back from All does not pull them from the counsellors (the lead dump does hold them).
   const allOpen =
@@ -886,7 +897,13 @@ function Leads() {
             )}
           </Button>
           {(activeFilters > 0 || filters.q || filters.queue) && (
-            <Button variant="ghost" onClick={() => router.replace('/leads')}>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setTyped(null);
+                router.replace('/leads');
+              }}
+            >
               <X className="h-3.5 w-3.5" aria-hidden /> Reset
             </Button>
           )}
