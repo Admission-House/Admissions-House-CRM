@@ -1,12 +1,13 @@
 'use client';
 
-import { ArrowLeft, Mail, MessageCircle, MessageSquareText, PhoneCall, Video } from 'lucide-react';
+import { ArrowLeft, Mail, MessageCircle, MessageSquareText, PhoneCall, Trash2, Video } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 import { RecommendedTab, ShortlistTab } from '@/components/leads/admissions-tabs';
 import { CallsTab } from '@/components/leads/calls-tab';
 import { CustomFieldsPanel } from '@/components/leads/custom-fields-panel';
+import { DeleteLeadModal } from '@/components/leads/delete-lead-modal';
 import { DocumentsTab } from '@/components/leads/documents-tab';
 import {
   AssignPanel,
@@ -79,6 +80,7 @@ function Workspace() {
   const [version, setVersion] = useState(0);
   const [calling, setCalling] = useState(false);
   const [videoOpen, setVideoOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   // Shown only when the company has set video up (Agora keys in the environment).
   const video = useApi<{ enabled: boolean }>(
     can('video.host') ? '/communications/status' : null,
@@ -250,6 +252,11 @@ function Workspace() {
                 <PhoneCall className="h-4 w-4" aria-hidden /> Call
               </a>
             )}
+            {can('lead.delete') && (
+              <Button variant="secondary" onClick={() => setDeleting(true)}>
+                <Trash2 className="h-4 w-4 text-bad" aria-hidden /> Delete lead
+              </Button>
+            )}
           </div>
         </div>
         {logging && (
@@ -263,6 +270,13 @@ function Workspace() {
               setCallMessage({ tone: 'ok', text });
               changed();
             }}
+          />
+        )}
+        {deleting && (
+          <DeleteLeadModal
+            lead={l}
+            onClose={() => setDeleting(false)}
+            onDeleted={() => router.replace(back)}
           />
         )}
         {videoOpen && (

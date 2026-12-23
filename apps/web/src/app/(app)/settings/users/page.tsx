@@ -1,6 +1,6 @@
 'use client';
 
-import { Check, Copy, IdCard, KeyRound, Pencil, Plus, Power, Search } from 'lucide-react';
+import { Check, Copy, IdCard, KeyRound, Pencil, Plus, Power, Search, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
@@ -380,6 +380,7 @@ export default function UsersPage() {
     password: string;
   } | null>(null);
   const [notice, setNotice] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null);
+  const [deleting, setDeleting] = useState<UserRow | null>(null);
 
   useEffect(() => {
     const t = setTimeout(() => setDebounced(q.trim()), 300);
@@ -436,6 +437,19 @@ export default function UsersPage() {
         email: u.email,
         password: r.temporaryPassword,
       });
+    } catch (e) {
+      setNotice({ tone: 'bad', text: errorText(e) });
+    }
+  }
+
+  async function remove(u: UserRow) {
+    setNotice(null);
+    setDeleting(null);
+    try {
+      await api(`/users/${u.id}`, { method: 'DELETE' });
+      users.reload();
+      everyone.reload();
+      setNotice({ tone: 'ok', text: `${u.name} was deleted.` });
     } catch (e) {
       setNotice({ tone: 'bad', text: errorText(e) });
     }
@@ -588,6 +602,15 @@ export default function UsersPage() {
                           >
                             <Power className="h-[18px] w-[18px]" />
                           </button>
+                          <button
+                            onClick={() => setDeleting(u)}
+                            disabled={u.id === me?.user.id}
+                            aria-label={`Delete ${u.name}`}
+                            title="Delete"
+                            className="grid h-9 w-9 place-items-center rounded-lg text-muted hover:bg-bad-50 hover:text-bad disabled:opacity-30"
+                          >
+                            <Trash2 className="h-[18px] w-[18px]" />
+                          </button>
                         </div>
                       </td>
                     )}
@@ -622,6 +645,22 @@ export default function UsersPage() {
         />
       )}
       {secret && <OneTimePassword {...secret} onClose={() => setSecret(null)} />}
+      {deleting && (
+        <Modal title={`Delete ${deleting.name}?`} onClose={() => setDeleting(null)}>
+          <div className="space-y-4">
+            <p className="text-sm text-ink">
+              Only an account that never signed in and has nothing recorded under it can be deleted.
+              For anyone else, switch the account off: their leads and history stay.
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setDeleting(null)}>
+                Cancel
+              </Button>
+              <Button onClick={() => void remove(deleting)}>Delete account</Button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </>
   );
 }

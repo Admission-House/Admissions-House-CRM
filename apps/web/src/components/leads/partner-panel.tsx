@@ -294,12 +294,38 @@ function SendModal({
   const [agreed, setAgreed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
   const cities = useApi<string[]>(
     state && !partner.freeLocation ? `/partners/${partner.key}/cities` : null,
     {
       state,
     },
   );
+
+  // The college's answer stays on screen until it is closed, so nobody has to go looking for whether the lead was taken.
+  if (result) {
+    const duplicate = /duplicate|already (exist|punched|registered)/i.test(result.message);
+    return (
+      <Modal title={`Send to ${partner.name}`} onClose={onSent}>
+        <div className="space-y-4">
+          <Notice tone={duplicate ? 'warn' : result.ok ? 'ok' : 'bad'}>
+            <strong>
+              {duplicate ? 'Duplicate lead' : result.ok ? 'Lead accepted' : 'Lead not accepted'}
+            </strong>
+            {result.message && <span className="block">{result.message}</span>}
+          </Notice>
+          <div className="flex justify-end gap-2">
+            {!result.ok && (
+              <Button variant="secondary" onClick={() => setResult(null)}>
+                Try again
+              </Button>
+            )}
+            <Button onClick={onSent}>Close</Button>
+          </div>
+        </div>
+      </Modal>
+    );
+  }
 
   const program = partner.programs.find((p) => p.course === course);
   const noEmail = !lead.email;
@@ -337,8 +363,7 @@ function SendModal({
               },
         },
       );
-      if (r.ok) onSent();
-      else setError(r.message);
+      setResult(r);
     } catch (e) {
       setError(errorText(e));
     } finally {
