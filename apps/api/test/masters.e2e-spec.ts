@@ -152,7 +152,9 @@ describe('courses and streams', () => {
         .items.map((c: { name: string }) => c.name),
     ).toEqual(['B.Tech']);
     expect((await api.call('GET', '/courses?q=%25', t.lc1!)).json().items).toEqual([]);
-    expect((await api.call('GET', '/courses?limit=50', t.sa!)).json().items[0]).toMatchObject({
+    // Found by name: which course comes first depends on the database's collation (see above).
+    const listed = (await api.call('GET', '/courses?limit=50', t.sa!)).json().items;
+    expect(listed.find((c: { name: string }) => c.name === 'B.Tech')).toMatchObject({
       name: 'B.Tech',
       level: 'UG',
       stream: { name: 'Engineering' },

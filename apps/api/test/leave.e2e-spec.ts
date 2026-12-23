@@ -78,6 +78,9 @@ async function sundayInThisYear(): Promise<string> {
 const plusDays = async (date: string, n: number) =>
   (await owner.query(`SELECT ($1::date + $2::int)::text AS d`, [date, n])).rows[0].d as string;
 
+/** Balances are per calendar year, so they are read for the year of the leave: near New Year that is not this year. */
+const yearOf = (date: string) => `?year=${date.slice(0, 4)}`;
+
 const typeId = async (name: string) =>
   (
     await owner.query(`SELECT id FROM leave_types WHERE tenant_id = $1 AND name = $2`, [
@@ -353,7 +356,7 @@ describe('asking for leave', () => {
       decidedBy: null,
     });
 
-    expect(await balanceOf(token, 'Casual Leave')).toMatchObject({
+    expect(await balanceOf(token, 'Casual Leave', yearOf(monday))).toMatchObject({
       remaining: 12,
       pending: 2,
       available: 10,
@@ -553,7 +556,10 @@ describe('asking for leave', () => {
 
   it('does not limit unpaid leave by a balance', async () => {
     const token = await asOffice('lv5');
-    const start = await plusDays(await nextSunday(2), 1);
+    let start = await plusDays(await nextSunday(2), 1);
+    // One request cannot run into the next year; take a later week that no other test uses.
+    if ((await plusDays(start, 4)).slice(0, 4) !== start.slice(0, 4))
+      start = await plusDays(await nextSunday(55), 1);
     const res = await request(
       token,
       {
@@ -575,7 +581,11 @@ describe('asking for leave', () => {
     ],
     [
       'a half day over several days',
-      async () => ({ fromDate: await day(8), toDate: await day(9), halfDay: true }),
+      async () => {
+        // Two days in one year, or the year rule would answer first.
+        const from = (await day(8)).endsWith('-12-31') ? 9 : 8;
+        return { fromDate: await day(from), toDate: await day(from + 1), halfDay: true };
+      },
       'HALF_DAY_SINGLE',
     ],
     [
@@ -649,11 +659,11 @@ describe('deciding on leave', () => {
     api.call('POST', `/leave/requests/${id}/decision`, token, body, ip);
 
   it('lets the Admin of the team approve: the days are taken from the balance and the person is told', async () => {
-    const { token, id } = await makeRequest('lv7');
+    const { token, id, date } = await makeRequest('lv7');
     const res = await decide(admin, id, { decision: 'approved' });
     expect(res.statusCode, res.body).toBe(200);
     expect(res.json()).toMatchObject({ status: 'approved', decidedBy: 'admin' });
-    expect(await balanceOf(token, 'Casual Leave')).toMatchObject({
+    expect(await balanceOf(token, 'Casual Leave', yearOf(date))).toMatchObject({
       remaining: 11,
       pending: 0,
       available: 11,
@@ -673,7 +683,7 @@ describe('deciding on leave', () => {
       );
     expect(mail?.text).toContain('approved by admin');
     expect(errorCode(await decide(admin, id, { decision: 'approved' }))).toBe('ALREADY_DECIDED');
-    expect(await balanceOf(token, 'Casual Leave')).toMatchObject({ remaining: 11 });
+    expect(await balanceOf(token, 'Casual Leave', yearOf(date))).toMatchObject({ remaining: 11 });
   });
 
   it('needs a reason to turn a request down, and leaves the balance alone', async () => {
@@ -681,7 +691,10 @@ describe('deciding on leave', () => {
     expect(errorCode(await decide(admin, id, { decision: 'rejected' }))).toBe('VALIDATION_FAILED');
     const res = await decide(admin, id, { decision: 'rejected', note: 'Busy admission week' });
     expect(res.json()).toMatchObject({ status: 'rejected', decisionNote: 'Busy admission week' });
-    expect(await balanceOf(token, 'Casual Leave')).toMatchObject({ remaining: 12, pending: 0 });
+    expect(await balanceOf(token, 'Casual Leave', yearOf(date))).toMatchObject({
+      remaining: 12,
+      pending: 0,
+    });
 
     // A refused request no longer blocks the same days.
     const again = await request(
@@ -745,20 +758,20 @@ describe('withdrawing a request', () => {
       OFFICE_IP,
     );
     expect(res.statusCode, res.body).toBe(201);
-    return { token, id: res.json().id as string };
+    return { token, id: res.json().id as string, year: yearOf(date) };
   };
   const cancel = (token: string, id: string) =>
     api.call('POST', `/leave/requests/${id}/cancel`, token, undefined, OFFICE_IP);
 
   it('cancels a waiting request', async () => {
-    const { token, id } = await futureRequest('att1', 1);
+    const { token, id, year } = await futureRequest('att1', 1);
     expect((await cancel(token, id)).json().status).toBe('cancelled');
-    expect(await balanceOf(token, 'Sick Leave')).toMatchObject({ pending: 0 });
+    expect(await balanceOf(token, 'Sick Leave', year)).toMatchObject({ pending: 0 });
     expect(errorCode(await cancel(token, id))).toBe('NOT_CANCELLABLE');
   });
 
   it('gives the days back when approved leave that has not started is cancelled', async () => {
-    const { token, id } = await futureRequest('att2', 2);
+    const { token, id, year } = await futureRequest('att2', 2);
     await api.call(
       'POST',
       `/leave/requests/${id}/decision`,
@@ -766,9 +779,9 @@ describe('withdrawing a request', () => {
       { decision: 'approved' },
       OFFICE_IP,
     );
-    expect(await balanceOf(token, 'Sick Leave')).toMatchObject({ remaining: 5 });
+    expect(await balanceOf(token, 'Sick Leave', year)).toMatchObject({ remaining: 5 });
     expect((await cancel(token, id)).json().status).toBe('cancelled');
-    expect(await balanceOf(token, 'Sick Leave')).toMatchObject({ remaining: 6 });
+    expect(await balanceOf(token, 'Sick Leave', year)).toMatchObject({ remaining: 6 });
   });
 
   it('will not cancel leave that has already started', async () => {
