@@ -250,6 +250,17 @@ export const bulkStatusSchema = z.object({
 });
 export class BulkStatusDto extends createZodDto(bulkStatusSchema) {}
 
+/** Deleting takes the ticked leads only, a page at most: never "everything the filters match". */
+export const MAX_BULK_DELETE = 100;
+export const bulkDeleteSchema = z.object({
+  leadIds: z
+    .array(z.uuid())
+    .min(1)
+    .max(MAX_BULK_DELETE, `Delete at most ${MAX_BULK_DELETE} leads at a time`)
+    .transform((ids) => [...new Set(ids)]),
+});
+export class BulkDeleteDto extends createZodDto(bulkDeleteSchema) {}
+
 export const noteSchema = z.object({ remark: z.string().trim().min(1).max(2000) });
 export class NoteDto extends createZodDto(noteSchema) {}
 

@@ -31,6 +31,7 @@ import {
 import type {
   AssignDto,
   BulkAssignDto,
+  BulkDeleteDto,
   BulkStatusDto,
   HandOutDto,
   TakeBackDto,
@@ -1331,6 +1332,32 @@ export class LeadsService {
   }
 
   // ----------------------------------------------------------------- delete
+
+  /** remove() for the leads that were ticked: all of them or none. */
+  bulkDelete(auth: AuthContext, dto: BulkDeleteDto): Promise<{ deleted: number }> {
+    return this.db.withTenant(auth.tenantId, async (trx) => {
+      const leads = await this.lockMany(trx, auth, dto.leadIds);
+      const ids = leads.map((l) => l.id);
+      await sql`UPDATE leads SET deleted_at = now(), updated_by = ${auth.userId} WHERE id = ANY(${ids}::uuid[])`.execute(
+        trx,
+      );
+      await this.followUps.closeAllMany(trx, ids);
+      await this.writer.activities(
+        trx,
+        leads.map((lead) => ({
+          tenantId: auth.tenantId,
+          leadId: lead.id,
+          userId: auth.userId,
+          type: 'field_change',
+          field: 'deleted',
+          oldValue: null,
+          newValue: 'yes',
+          remark: `Lead ${lead.lead_no} deleted by ${auth.name}`,
+        })),
+      );
+      return { deleted: ids.length };
+    });
+  }
 
   remove(auth: AuthContext, id: string): Promise<void> {
     return this.db.withTenant(auth.tenantId, async (trx) => {

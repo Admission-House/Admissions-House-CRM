@@ -1413,3 +1413,31 @@ describe('admissions done', () => {
     expect(res.json().queue).toBe('fee_paid');
   });
 });
+
+describe('deleting several leads', () => {
+  it('is for a Super Admin, takes only the ticked ones, and all or none', async () => {
+    const a = await lead(t.lc1!, { followUp: { dueAt: inAnHour() } });
+    const b = await lead(t.lc1!);
+    const keep = await lead(t.lc1!);
+    const del = (token: string, leadIds: string[]) =>
+      api.call('POST', '/leads/bulk/delete', token, { leadIds });
+
+    for (const who of [t.lc1!, t.admin!]) expect((await del(who, [a.id])).statusCode).toBe(403);
+    const unknown = '00000000-0000-4000-8000-000000000000';
+    expect((await del(t.sa!, [a.id, unknown])).statusCode).toBe(404);
+    expect((await row(a.id)).deleted_at).toBeNull();
+    const many = Array.from(
+      { length: 101 },
+      (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+    );
+    expect((await del(t.sa!, many)).statusCode).toBe(400);
+
+    const res = await del(t.sa!, [a.id, b.id]);
+    expect(res.json()).toEqual({ deleted: 2 });
+    expect((await row(a.id)).deleted_at).not.toBeNull();
+    expect((await row(a.id)).next_followup_at).toBeNull();
+    expect((await row(b.id)).deleted_at).not.toBeNull();
+    expect((await row(keep.id)).deleted_at).toBeNull();
+    expect((await api.call('GET', `/leads/${a.id}`, t.sa!)).statusCode).toBe(404);
+  });
+});

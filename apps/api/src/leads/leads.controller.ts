@@ -21,6 +21,7 @@ import { Background, CurrentAuth, Heavy, RequirePermissions } from '../auth/deco
 import {
   AssignDto,
   BulkAssignDto,
+  BulkDeleteDto,
   BulkStatusDto,
   ChangeStatusDto,
   CreateLeadDto,
@@ -99,6 +100,13 @@ export class LeadsController {
   }
 
   // Bulk routes come before ":id" so that "bulk" is not read as a lead id.
+
+  @RequirePermissions('lead.delete')
+  @Post('bulk/delete')
+  @HttpCode(200)
+  bulkDelete(@CurrentAuth() auth: AuthContext, @Body() body: BulkDeleteDto) {
+    return this.leads.bulkDelete(auth, body);
+  }
 
   @RequirePermissions('lead.assign')
   @Post('bulk/assign')

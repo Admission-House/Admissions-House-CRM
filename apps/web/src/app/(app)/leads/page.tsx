@@ -15,6 +15,7 @@ import {
   SlidersHorizontal,
   Undo2,
   X,
+  Trash2,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -22,6 +23,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type React
 import { AddLeadModal } from '@/components/leads/add-lead-modal';
 import { ChosenNames, NameFilter } from '@/components/leads/name-filter';
 import { DumpPanel } from '@/components/leads/dump-panel';
+import { DeleteLeadsModal } from '@/components/leads/delete-leads-modal';
 import { HandOutModal } from '@/components/leads/hand-out-modal';
 import { TakeBackModal } from '@/components/leads/take-back-modal';
 import {
@@ -129,6 +131,8 @@ type FilterKey = (typeof FILTER_KEYS)[number];
 const PAGE_SIZE = 100;
 /** The most leads one bulk action takes (the server's limit too): ten full pages. */
 const MAX_BULK = 1000;
+/** Matches the server: deleting is limited to a page of ticked leads. */
+const MAX_DELETE = 100;
 
 const INTENT_TONE = { hot: 'bad', warm: 'warn', cold: 'info' } as const;
 const queueTone = (q: string) =>
@@ -277,6 +281,7 @@ function BulkBar({
   // Set when the chosen person is absent, on leave or on a break: the Admin may still hand the leads over.
   const [unavailable, setUnavailable] = useState(false);
   const tooMany = ids.length > MAX_BULK;
+  const [deleting, setDeleting] = useState(false);
 
   async function run(label: string, path: string, body: object) {
     setBusy(true);
@@ -367,6 +372,24 @@ function BulkBar({
             Apply
           </Button>
         </div>
+      )}
+      {can('lead.delete') && (
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={ids.length > MAX_DELETE}
+          title={ids.length > MAX_DELETE ? `Delete at most ${MAX_DELETE} at a time` : undefined}
+          onClick={() => setDeleting(true)}
+        >
+          <Trash2 className="h-3.5 w-3.5 text-bad" aria-hidden /> Delete
+        </Button>
+      )}
+      {deleting && (
+        <DeleteLeadsModal
+          ids={ids}
+          onClose={() => setDeleting(false)}
+          onDeleted={(n) => onDone(`${n} ${n === 1 ? 'lead' : 'leads'} deleted.`)}
+        />
       )}
       <button onClick={onClear} className="ml-auto text-xs font-medium text-muted hover:text-ink">
         Clear selection
