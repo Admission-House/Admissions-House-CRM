@@ -453,7 +453,7 @@ function Leads() {
   const [showFilters, setShowFilters] = useState(false);
 
   const queues = useApi<Queues>('/leads/queues');
-  useRealtime(['lead'], queues.reload, 5_000);
+  useRealtime(['lead'], queues.reload, 30_000);
   const statuses = useApi<StatusOption[]>('/lead-statuses');
   const sources = useApi<SourceOption[]>('/lead-sources');
   const people = useApi<Page<UserOption>>(can('user.read') ? '/users' : null, {

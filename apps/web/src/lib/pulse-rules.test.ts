@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { changedTopics, nextWaitMs, type Pace, type Pulse } from './pulse-rules';
 
-const pace: Pace = { activeMs: 15_000, quietMs: 60_000, ringingMs: 3_000, maxBackoffMs: 120_000 };
-const state = { failures: 0, ringing: false, hidden: false, untouchedMs: 0 };
+const pace: Pace = {
+  activeMs: 15_000,
+  quietMs: 60_000,
+  hiddenMs: 300_000,
+  ringWaitMs: 30_000,
+  ringingMs: 3_000,
+  maxBackoffMs: 120_000,
+};
+const state = { failures: 0, ringing: false, hidden: false, untouchedMs: 0, canRing: false };
 const QUIET_AFTER = 120_000;
 const pulse = (stamps: Record<string, string>, ringing = false): Pulse => ({ stamps, ringing });
 
@@ -14,9 +21,15 @@ describe('how long to wait before asking again', () => {
     expect(nextWaitMs(pace, { ...state, ringing: true }, QUIET_AFTER)).toBe(3_000);
   });
   it('asks slowly when the tab is hidden, or when nobody has touched the screen for a while', () => {
-    expect(nextWaitMs(pace, { ...state, hidden: true }, QUIET_AFTER)).toBe(60_000);
+    expect(nextWaitMs(pace, { ...state, hidden: true }, QUIET_AFTER)).toBe(300_000);
     expect(nextWaitMs(pace, { ...state, untouchedMs: 130_000 }, QUIET_AFTER)).toBe(60_000);
     expect(nextWaitMs(pace, { ...state, untouchedMs: 100_000 }, QUIET_AFTER)).toBe(15_000);
+  });
+  it('keeps looking often enough for someone who can be rung, hidden or not', () => {
+    const rung = { ...state, canRing: true };
+    expect(nextWaitMs(pace, { ...rung, hidden: true }, QUIET_AFTER)).toBe(30_000);
+    expect(nextWaitMs(pace, { ...rung, untouchedMs: 130_000 }, QUIET_AFTER)).toBe(30_000);
+    expect(nextWaitMs(pace, rung, QUIET_AFTER)).toBe(15_000);
   });
   it('waits longer and longer while the server does not answer, up to a limit, even if something rings', () => {
     expect(nextWaitMs(pace, { ...state, failures: 1 }, QUIET_AFTER)).toBe(30_000);
@@ -79,15 +92,12 @@ describe('topicsForPath', () => {
 });
 
 describe('liveGapMs', () => {
-  it('lets a lead screen reload slowly, and every other screen at the normal pace', async () => {
+  it('lets lead and report screens reload slowly, and call screens at the normal pace', async () => {
     const { liveGapMs } = await import('./pulse-rules');
     const id = '01a207af-dbf0-7b81-ac1d-c0a3da2343c6';
-    expect(liveGapMs(`/leads/${id}`)).toBe(30_000);
-    expect(liveGapMs(`/leads/${id}/shortlists`)).toBe(30_000);
-    expect(liveGapMs(`/leads/${id}/calls`)).toBe(5_000);
-    expect(liveGapMs('/leads')).toBe(5_000);
-    expect(liveGapMs('/leads/queues')).toBe(5_000);
-    expect(liveGapMs('/lead-statuses')).toBe(5_000);
-    expect(liveGapMs(null)).toBe(5_000);
+    for (const slow of ['/leads', '/leads/queues', `/leads/${id}`, '/reports/productivity'])
+      expect(liveGapMs(slow)).toBe(30_000);
+    for (const fast of [`/leads/${id}/calls`, '/calls', '/notifications', '/lead-statuses', null])
+      expect(liveGapMs(fast)).toBe(5_000);
   });
 });

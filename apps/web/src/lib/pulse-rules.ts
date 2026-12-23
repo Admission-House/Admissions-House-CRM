@@ -10,6 +10,10 @@ export interface Pace {
   activeMs: number;
   /** The gap while the tab is hidden or untouched. */
   quietMs: number;
+  /** Tab not in front. */
+  hiddenMs: number;
+  /** Hidden or idle, for someone who can be rung. */
+  ringWaitMs: number;
   /** The gap while a call is ringing. */
   ringingMs: number;
   maxBackoffMs: number;
@@ -21,12 +25,22 @@ export interface Pace {
  */
 export function nextWaitMs(
   pace: Pace,
-  state: { failures: number; ringing: boolean; hidden: boolean; untouchedMs: number },
+  state: {
+    failures: number;
+    ringing: boolean;
+    hidden: boolean;
+    untouchedMs: number;
+    /** This person can be rung for a video meeting, so the slow paces must not make them miss the ring. */
+    canRing: boolean;
+  },
   quietAfterMs: number,
 ): number {
   if (state.failures > 0) return Math.min(pace.activeMs * 2 ** state.failures, pace.maxBackoffMs);
   if (state.ringing) return pace.ringingMs;
-  return state.hidden || state.untouchedMs > quietAfterMs ? pace.quietMs : pace.activeMs;
+  const quiet = state.hidden || state.untouchedMs > quietAfterMs;
+  if (!quiet) return pace.activeMs;
+  if (state.canRing) return pace.ringWaitMs;
+  return state.hidden ? pace.hiddenMs : pace.quietMs;
 }
 
 /**
@@ -72,20 +86,19 @@ export function topicsForPath(path: string | null): string[] {
 
 /** The fewest milliseconds between two reloads of the same screen caused by a live hint. */
 const LIVE_GAP_MS = 5_000;
-/**
- * Any change to any lead of the company (a note, a follow-up, a status) is one company-wide hint, so every open lead
- * screen hears it. Each of them asks for the lead and the five lists under it again; on 15 Dec 2026 that made 75 leads
- * load 517 times in 20 minutes and, with the database short of memory, helped bring the service down. A lead's own
- * screen therefore reloads at most this often because of a hint (its own edits still reload it at once).
- */
-const LEAD_SCREEN_GAP_MS = 30_000;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** How often a live hint may reload the screen that asked for `path`. */
+/**
+ * Lead lists, lead screens and reports: every lead change in the company hints at them, so they reload less often.
+ * On 15 Dec 2026 open lead screens reloading on every hint helped bring the service down (75 leads loaded 517 times
+ * in 20 minutes); by 23 Dec the lists doing the same were a large part of the CDN request count.
+ */
+const BUSY_SCREEN_GAP_MS = 30_000;
+
+/** How often a live hint may reload the screen that asked for `path`. The first change still shows at once. */
 export function liveGapMs(path: string | null): number {
   if (!path) return LIVE_GAP_MS;
   const parts = path.split('?')[0]!.replace(/^\/+/, '').split('/');
   // A lead's Calls tab follows a live call, so it keeps the normal pace.
   if (parts[2] === 'calls') return LIVE_GAP_MS;
-  return parts[0] === 'leads' && UUID.test(parts[1] ?? '') ? LEAD_SCREEN_GAP_MS : LIVE_GAP_MS;
+  return ['leads', 'reports', 'dashboard'].includes(parts[0]!) ? BUSY_SCREEN_GAP_MS : LIVE_GAP_MS;
 }

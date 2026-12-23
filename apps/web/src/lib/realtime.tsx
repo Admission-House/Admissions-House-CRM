@@ -50,11 +50,19 @@ export const POLLING = process.env.NEXT_PUBLIC_REALTIME === 'poll';
 
 // How often the question is asked. Quiet and cheap by default: fast only while someone is ringing, slow when nobody is looking.
 const POLL_ACTIVE_MS = Math.max(5, Number(process.env.NEXT_PUBLIC_POLL_SEC ?? 15) || 15) * 1000;
-const POLL_QUIET_MS = 30_000; // tab hidden, or nobody has touched the screen for two minutes
+const POLL_QUIET_MS = 60_000; // nobody has touched the screen for two minutes
+const POLL_HIDDEN_MS = 300_000; // the tab is not in front; coming back to it asks at once
+const POLL_RING_WAIT_MS = 30_000; // hidden or idle, for someone who can be rung
 const POLL_RINGING_MS = 3_000;
 const POLL_MAX_BACKOFF_MS = 120_000;
 const QUIET_AFTER_MS = 120_000;
 const RESYNC_EVERY_MS = 300_000; // a safety net: now and then every screen looks again, in case a change was missed
+
+/** Set by the incoming-call box when this person can actually be rung (see IncomingCalls). */
+let canRing = false;
+export function setCanBeRung(value: boolean): void {
+  canRing = value;
+}
 
 /**
  * Keeps one connection to the server while someone is signed in. The server only says that something
@@ -168,10 +176,12 @@ function startPolling(
       {
         activeMs: POLL_ACTIVE_MS,
         quietMs: POLL_QUIET_MS,
+        hiddenMs: POLL_HIDDEN_MS,
+        ringWaitMs: POLL_RING_WAIT_MS,
         ringingMs: POLL_RINGING_MS,
         maxBackoffMs: POLL_MAX_BACKOFF_MS,
       },
-      { failures, ringing, hidden: document.hidden, untouchedMs: Date.now() - touched },
+      { failures, ringing, hidden: document.hidden, untouchedMs: Date.now() - touched, canRing },
       QUIET_AFTER_MS,
     );
   const schedule = (ms: number) => {
@@ -183,7 +193,8 @@ function startPolling(
       const now = await api<Pulse>('/realtime/pulse');
       failures = 0;
       setConnected(true);
-      const resyncDue = Date.now() - lastResync > RESYNC_EVERY_MS;
+      // Not in a hidden tab: "look at everything again" there would reload screens nobody is looking at.
+      const resyncDue = !document.hidden && Date.now() - lastResync > RESYNC_EVERY_MS;
       if (resyncDue) lastResync = Date.now();
       const changed = changedTopics(last, now, resyncDue);
       last = now;

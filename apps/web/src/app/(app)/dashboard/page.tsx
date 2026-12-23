@@ -137,7 +137,7 @@ export default function DashboardPage() {
 
   const dash = useApi<Dashboard>('/dashboard');
   // The figures follow the team and the leads as they change, at most every few seconds.
-  useRealtime(['team', 'lead', 'calllog'], dash.reload, 5_000);
+  useRealtime(['team', 'lead', 'calllog'], dash.reload, 30_000);
   const reports = can('report.read');
   const range = reports && dates ? dates : undefined;
   const perDay = useApi<Report<{ name: string; leads: number }>>(range ? '/reports/leads' : null, {

@@ -3,7 +3,9 @@
 import { RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
-const EVERY_MS = 60_000;
+const EVERY_MS = 10 * 60_000;
+/** Coming back to the tab checks sooner, but not on every switch. */
+const ON_RETURN_MS = 2 * 60_000;
 
 /**
  * A bar at the top when the CRM was updated after this tab was opened. The page keeps the screens it loaded until it is
@@ -15,7 +17,9 @@ export function NewVersionNotice() {
   useEffect(() => {
     let first: string | null = null;
     let stopped = false;
+    let checkedAt = 0;
     const check = async () => {
+      checkedAt = Date.now();
       try {
         const res = await fetch('/app-version', { cache: 'no-store' });
         if (!res.ok) return;
@@ -28,9 +32,13 @@ export function NewVersionNotice() {
       }
     };
     void check();
-    const timer = setInterval(() => void check(), EVERY_MS);
-    const back = () => {
+    // A tab in the background does not ask: it has nobody to tell, and it asks when it is looked at again.
+    const timer = setInterval(() => {
       if (document.visibilityState === 'visible') void check();
+    }, EVERY_MS);
+    const back = () => {
+      if (document.visibilityState === 'visible' && Date.now() - checkedAt >= ON_RETURN_MS)
+        void check();
     };
     document.addEventListener('visibilitychange', back);
     return () => {

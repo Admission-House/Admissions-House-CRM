@@ -7,7 +7,7 @@ import { Button } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import type { CallKind } from '@/lib/communications';
-import { POLLING, useRealtime, useRealtimeStatus } from '@/lib/realtime';
+import { POLLING, setCanBeRung, useRealtime, useRealtimeStatus } from '@/lib/realtime';
 import { useApi } from '@/lib/use-api';
 
 interface Ringing {
@@ -29,8 +29,15 @@ interface Ringing {
  */
 export function IncomingCalls() {
   const { can } = useAuth();
-  const allowed = can('video.host');
   const router = useRouter();
+  // Nobody can be rung until video meetings are set up, so until then there is nothing to watch for.
+  const setup = useApi<{ enabled: boolean }>(
+    can('video.host') ? '/communications/status' : null,
+    undefined,
+    { live: false },
+  );
+  const allowed = setup.data?.enabled === true;
+  useEffect(() => setCanBeRung(allowed), [allowed]);
   const ringing = useApi<Ringing[]>(allowed ? '/communications/incoming' : null);
   const live = useRealtimeStatus();
   const [busy, setBusy] = useState<string | null>(null);
